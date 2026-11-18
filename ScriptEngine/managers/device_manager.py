@@ -20,6 +20,14 @@ from typing import List
 
 
 class DeviceManager(ABC):
+    # Whether the device's screen sends video. A device that can lose its video
+    # (a PC behind a KVM with no signal: asleep, off, or in firmware that drives
+    # no display) sets it False and has screenshot() return its own "no video"
+    # frame at once, rather than raise after a long wait: that frame is a screen
+    # like any other, which a script detects with a template and branches on.
+    # It sets it True on a live frame. None: the device cannot lose video, or has
+    # not been looked at yet.
+    video_online = None
 
     @abstractmethod
     def ensure_device_initialized(self):
