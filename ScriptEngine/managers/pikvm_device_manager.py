@@ -30,8 +30,10 @@ if 'PIKVM_LIB_LOG_FILE' not in os.environ:
     os.environ['PIKVM_LIB_LOG_FILE'] = os.path.join(LOGS_FOLDER, 'pikvm.log')
 
 from pikvm_lib import PiKVM
+from pikvm_lib.pikvm_websocket import PiKVMWebsocket
 import cv2
 import numpy
+import threading
 import time
 from ScriptEngine.common.logging.script_logger import ScriptLogger
 from ScriptEngine.helpers.click_path_generator import ClickPathGenerator
@@ -43,6 +45,18 @@ script_logger = ScriptLogger()
 KEY_HOLD_SECONDS = 0.1
 KEY_GAP_SECONDS = 0.1
 
+SNAPSHOT_PATH = '/api/streamer/snapshot'
+# kvmd runs its streamer (ustreamer) only while a client asks for the stream,
+# and a streamer that has just started reports its source offline until the
+# first frames arrive. So "offline" counts as no video only once the streamer
+# has run this long; "online" counts at once.
+STREAMER_WARMUP_SECONDS = 3.0
+# How long a screenshot waits for kvmd to report the source either way before
+# it falls back to pikvm_lib's own snapshot, which waits up to 30 s.
+SOURCE_STATE_TIMEOUT_SECONDS = STREAMER_WARMUP_SECONDS + 3.0
+SOURCE_STATE_POLL_SECONDS = 0.25
+NO_VIDEO_CAUSE = 'no HDMI signal: target asleep, off, disconnected, or in firmware that drives no display'
+
 class PiKVMDeviceManager(DeviceManager):
     def __init__(self, hostname, username, password, input_source=None):
         self.instance = PiKVM(hostname, username, password)
@@ -51,10 +65,16 @@ class PiKVMDeviceManager(DeviceManager):
             self.dummy_mode = True
         else:
             self.dummy_mode = False
+        self.hostname = hostname
         self.width = None
         self.height = None
         self.xmax = None
         self.ymax = None
+        self.video_online = None
+        # When the streamer websocket was last (re)opened: see STREAMER_WARMUP_SECONDS.
+        self.streamer_started_at = None
+        # Log threads take screenshots of their own; one websocket for all of them.
+        self.screenshot_lock = threading.Lock()
 
     
     def ensure_device_initialized(self):
@@ -66,12 +86,27 @@ class PiKVMDeviceManager(DeviceManager):
                 self.ymax = self.height
                 script_logger.log('PiKVMDeviceManager: script in dummy mode, initialized to input source')
                 return
-            screenshot = self.screenshot()
-            self.width = screenshot.shape[1]
-            self.height = screenshot.shape[0]
-            self.xmax = self.width
-            self.ymax = self.height
-            self.click_path_generator = ClickPathGenerator(2, 3, self.width, self.height, 45, 0.4)
+            # screenshot() sets the size from the frame it gets.
+            self.screenshot()
+
+    def set_screen_size(self, width, height):
+        """The size clicks are placed in. A live frame sets it whenever it
+        differs (the target's resolution changes between its firmware, the boot
+        and Windows), and the no-video frame only while there is no other."""
+        if (width, height) == (self.width, self.height):
+            return
+        if self.width is not None:
+            script_logger.log('PiKVMDeviceManager: {} screen size changed from {}x{} to {}x{}'.format(
+                self.hostname, self.width, self.height, width, height))
+        self.width = width
+        self.height = height
+        self.xmax = width
+        self.ymax = height
+        self.click_path_generator = ClickPathGenerator(2, 3, width, height, 45, 0.4)
+        # pikvm_lib scales mouse moves by the size it took from its first
+        # snapshot, and never updates it.
+        self.instance.width = width
+        self.instance.height = height
 
     
     def get_status(self):
@@ -89,17 +124,114 @@ class PiKVMDeviceManager(DeviceManager):
         return self.instance.set_atx_power(action="off")
     
     def screenshot(self):
+        """The target's screen, or, while it sends no video, the PiKVM's own
+        no-video frame (640x480, "< NO LIVE VIDEO >"), within a second or two
+        either way. kvmd's streamer state says whether its source is online.
+        pikvm_lib's snapshot instead waits up to 30 s for the source to come
+        online and then raises, so a target with no signal (a BitLocker PIN
+        prompt, a sleeping or switched-off PC) cost every detect 30 s and
+        could not be told apart from a PiKVM that cannot be reached."""
+        with self.screenshot_lock:
+            self.start_streamer()
+            online = self.source_online()
+            if online:
+                frame = self.snapshot(allow_offline=False)
+                if frame is not None:
+                    return self.live_frame(frame)
+                # The source went away between the two requests.
+                online = self.source_online()
+            if online is False:
+                frame = self.snapshot(allow_offline=True)
+                if frame is None:
+                    raise Exception('PiKVM streamer reports no video source ({}) and gave no no-video frame'.format(NO_VIDEO_CAUSE))
+                return self.no_video_frame(frame)
+            # kvmd did not report the source in time: pikvm_lib's own snapshot.
+            script_logger.log('PiKVMDeviceManager: {} streamer state did not report its source within {:.0f}s, taking pikvm_lib\'s snapshot'.format(
+                self.hostname, SOURCE_STATE_TIMEOUT_SECONDS), level='info')
+            return self.live_frame(self.pikvm_lib_snapshot())
+
+    def start_streamer(self):
+        """Open the websocket that keeps kvmd's streamer running (stream=1),
+        as pikvm_lib does before a snapshot, without its 30 s wait."""
+        ws_client = self.instance.ws_client
+        if ws_client is not None and getattr(ws_client, 'streamer_active', False):
+            # It pings, and reconnects (so restarts the stream) when that fails.
+            if not ws_client._ensure_connection():
+                self.streamer_started_at = time.monotonic()
+            return
+        if ws_client is not None:
+            try:
+                ws_client.close()
+            except Exception:
+                pass
+        self.instance.ws_client = None
+        self.instance.ws_client = PiKVMWebsocket(
+            self.instance.hostname,
+            self.instance.username,
+            self.instance.password,
+            self.instance.secret,
+            self.instance.certificate_trusted,
+            activate_streamer=True,
+        )
+        self.streamer_started_at = time.monotonic()
+
+    def source_online(self):
+        """kvmd's word on the streamer's video source (GET /api/streamer): True,
+        False, or None when it gave neither in SOURCE_STATE_TIMEOUT_SECONDS."""
+        started = time.monotonic()
+        while True:
+            state = self.instance.get_streamer_state() or {}
+            streamer = state.get('streamer') or {}
+            source = streamer.get('source') or {}
+            if 'online' in source:
+                if source['online']:
+                    return True
+                warm_since = self.streamer_started_at or 0
+                if time.monotonic() - warm_since >= STREAMER_WARMUP_SECONDS:
+                    return False
+            if time.monotonic() - started >= SOURCE_STATE_TIMEOUT_SECONDS:
+                return None
+            time.sleep(SOURCE_STATE_POLL_SECONDS)
+
+    def snapshot(self, allow_offline):
+        """kvmd's snapshot as a BGR image, or None when it has none: without
+        allow_offline it refuses while the source is offline; with it, it
+        answers the streamer's no-video frame."""
+        response = self.instance._get(SNAPSHOT_PATH, 'allow_offline=1' if allow_offline else None)
+        content_type = response.headers.get('Content-Type', '')
+        if response.status_code != 200 or not content_type.startswith('image/'):
+            return None
+        frame = cv2.imdecode(numpy.frombuffer(response.content, numpy.uint8), cv2.IMREAD_COLOR)
+        return frame
+
+    def pikvm_lib_snapshot(self):
         try:
             pil_image = self.instance.get_streamer_image()
         except Exception as e:
             # pikvm_lib waits 30s for the streamer to report its video source
-            # online, then raises this. A target that is asleep, off or unplugged
-            # sends no HDMI signal, which is the usual reason.
+            # online, then raises this.
             if str(e) == 'Failed to initialize streamer':
-                raise Exception('PiKVM streamer reported no video source within 30s (no HDMI signal: target asleep, off or disconnected)') from e
+                raise Exception('PiKVM streamer reported no video source within 30s ({})'.format(NO_VIDEO_CAUSE)) from e
             raise
-        cv2_image = cv2.cvtColor(numpy.array(pil_image), cv2.COLOR_RGB2BGR)
-        return cv2_image
+        return cv2.cvtColor(numpy.array(pil_image), cv2.COLOR_RGB2BGR)
+
+    def live_frame(self, frame):
+        if self.video_online is False:
+            script_logger.log('PiKVMDeviceManager: {} has video again ({}x{})'.format(
+                self.hostname, frame.shape[1], frame.shape[0]))
+        self.video_online = True
+        self.set_screen_size(frame.shape[1], frame.shape[0])
+        return frame
+
+    def no_video_frame(self, frame):
+        if self.video_online is not False:
+            script_logger.log('PiKVMDeviceManager: {} has no video source ({}): screenshots are the PiKVM\'s {}x{} no-video frame until it has'.format(
+                self.hostname, NO_VIDEO_CAUSE, frame.shape[1], frame.shape[0]))
+        self.video_online = False
+        if self.width is None:
+            # Clicks need a size; the first live frame replaces it.
+            self.set_screen_size(frame.shape[1], frame.shape[0])
+        return frame
     
     def key_down(self, key):
         

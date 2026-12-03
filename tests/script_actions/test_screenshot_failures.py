@@ -2,16 +2,16 @@
 SCREENSHOT_FAILURE_LIMIT_SECONDS per device, and then ends the run.
 
 These go through the real DeviceController and PiKVMDeviceManager, with only
-pikvm_lib's PiKVM client replaced: a PiKVM whose target sends no HDMI signal is
-the case that used to kill runs, and there is no way to produce one on demand.
-The clock is the tracker's own, set by hand.
+pikvm_lib replaced (fake_pikvm): a PiKVM that does not answer is the case that
+used to kill runs, and there is no way to produce one on demand. A target that
+sends no video is not a failure: its screenshot is the PiKVM's no-video frame.
+The clock, the tracker's and the manager's, is set by hand.
 """
 
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from PIL import Image
 
 from ScriptEngine.common.enums import ScriptExecutionState
 from ScriptEngine.common.screenshot_failures import (
@@ -24,6 +24,7 @@ from ScriptEngine.device_controller import DeviceController
 import ScriptEngine.helpers.device_action_interpreter as dai_mod
 import ScriptEngine.managers.desktop_device_manager as desktop_mod
 import ScriptEngine.managers.pikvm_device_manager as pikvm_mod
+from fake_pikvm import FakeClock, install
 import ScriptEngine.parallelized_script_executor as pse_mod
 import ScriptEngine.script_action_executor as sae_mod
 import ScriptEngine.script_executor as se_mod
@@ -42,44 +43,13 @@ def logger_writes_somewhere(tmp_path_factory):
     return logger
 
 
-class FakeClock:
-    def __init__(self):
-        self.now = 1000.0
-
-    def __call__(self):
-        return self.now
-
-
-class FakePiKVM:
-    """pikvm_lib's PiKVM, with the no-video failure it raises after 30s."""
-
-    def __init__(self, hostname, username, password):
-        self.video = False
-        self.snapshots = 0
-        self.pressed = []
-        self.clicks = []
-
-    def get_streamer_image(self):
-        self.snapshots += 1
-        if not self.video:
-            raise Exception('Failed to initialize streamer')
-        return Image.new('RGB', (30, 20))
-
-    def press(self, key, delay=0.05):
-        self.pressed.append(key)
-
-    def send_mouse_move_event(self, x, y):
-        pass
-
-    def send_click(self, button):
-        self.clicks.append(button)
-
-
 @pytest.fixture
 def kvm(device_executor, monkeypatch):
-    """A run's DeviceController with a PiKVM attached whose target has no video."""
+    """A run's DeviceController with a PiKVM attached that does not answer."""
     executor, _, _, logger = device_executor
-    monkeypatch.setattr(pikvm_mod, 'PiKVM', FakePiKVM)
+    clock = FakeClock()
+    kvmd = install(monkeypatch, pikvm_mod, clock)
+    kvmd.reachable = False
     monkeypatch.setattr(dai_mod, 'script_logger', logger)
     controller = DeviceController(
         {'width': None, 'height': None, 'scriptMode': 'test', 'dir_path': '/tmp'},
@@ -89,9 +59,10 @@ def kvm(device_executor, monkeypatch):
     )
     executor.device_controller = controller
     device = controller.initialize_device('kvm')
-    clock = FakeClock()
     controller.get_screenshot_failures('kvm').clock = clock
-    return SimpleNamespace(executor=executor, controller=controller, pikvm=device.instance, clock=clock, logger=logger)
+    return SimpleNamespace(
+        executor=executor, controller=controller, device=device, pikvm=device.instance, kvmd=kvmd, clock=clock, logger=logger
+    )
 
 
 def detect_action(action_group=1):
@@ -140,13 +111,13 @@ def test_limit_is_five_minutes():
     assert SCREENSHOT_FAILURE_LIMIT_SECONDS == 300
 
 
-def test_detect_without_video_fails_instead_of_raising(kvm, no_detect_input, base_context, run_queue):
+def test_detect_that_cannot_see_fails_instead_of_raising(kvm, no_detect_input, base_context, run_queue):
     _, status, _, _, _, _ = kvm.executor.execute_action(detect_action(), {}, base_context, run_queue)
 
     assert status == ScriptExecutionState.FAILURE
     summary = kvm.logger.action_log.summary
     assert 'could not take a screenshot of kvm' in summary
-    assert 'no HDMI signal' in summary
+    assert 'does not answer' in summary
 
 
 def test_click_that_cannot_initialize_fails_instead_of_raising(kvm, base_context, run_queue):
@@ -154,12 +125,13 @@ def test_click_that_cannot_initialize_fails_instead_of_raising(kvm, base_context
 
     assert status == ScriptExecutionState.FAILURE
     assert kvm.pikvm.clicks == []
-    assert 'no HDMI signal' in kvm.logger.action_log.summary
+    assert 'does not answer' in kvm.logger.action_log.summary
 
 
 def test_keyboard_works_while_screenshots_fail(kvm, no_detect_input, base_context, run_queue):
     kvm.executor.execute_action(detect_action(), {}, base_context, run_queue)
 
+    kvm.kvmd.reachable = True
     _, status, _, _, _, _ = kvm.executor.execute_action(key_action(), {}, base_context, run_queue)
 
     assert status == ScriptExecutionState.SUCCESS
@@ -183,11 +155,11 @@ def test_a_successful_screenshot_resets_the_timer(kvm, no_detect_input, base_con
     kvm.executor.execute_action(detect_action(), {}, base_context, run_queue)
     kvm.clock.now += 290
 
-    kvm.pikvm.video = True
+    kvm.kvmd.reachable = True
     _, status, _, _, _, _ = kvm.executor.execute_action(detect_action(), {}, base_context, run_queue)
     assert status == ScriptExecutionState.SUCCESS
 
-    kvm.pikvm.video = False
+    kvm.kvmd.reachable = False
     kvm.clock.now += 10
     _, status, _, _, _, _ = kvm.executor.execute_action(detect_action(), {}, base_context, run_queue)
     assert status == ScriptExecutionState.FAILURE
@@ -204,9 +176,9 @@ def test_initializing_an_initialized_device_does_not_reset_the_timer(kvm, no_det
         sae_mod.ClickActionHelper, 'get_point_choice',
         lambda *args, **kwargs: ((10, 11), (10, 11), [(10, 11)], [(10, 11)]),
     )
-    kvm.pikvm.video = True
+    kvm.kvmd.reachable = True
     kvm.executor.execute_action(click_action(), {}, base_context, run_queue)
-    kvm.pikvm.video = False
+    kvm.kvmd.reachable = False
 
     kvm.executor.execute_action(detect_action(), {}, base_context, run_queue)
     kvm.clock.now += 200
@@ -216,6 +188,41 @@ def test_initializing_an_initialized_device_does_not_reset_the_timer(kvm, no_det
     kvm.clock.now += 100
     with pytest.raises(ScreenshotFailureLimitError):
         kvm.executor.execute_action(detect_action(), {}, base_context, run_queue)
+
+
+def test_no_video_is_a_screen_not_a_failure(kvm, no_detect_input, base_context, run_queue):
+    """A target that sends no video (a BitLocker PIN prompt, a PC asleep) gives
+    the detect the PiKVM's no-video frame, which a template can match, and does
+    not count toward the failure limit: a script may wait at it for as long as
+    its own attempts allow."""
+    kvm.kvmd.reachable = True
+
+    _, status, _, _, _, _ = kvm.executor.execute_action(detect_action(), {}, base_context, run_queue)
+    assert status == ScriptExecutionState.SUCCESS
+    assert kvm.device.video_online is False
+
+    for _ in range(4):
+        kvm.clock.now += 150
+        started = kvm.clock()
+        _, status, _, _, _, _ = kvm.executor.execute_action(detect_action(), {}, base_context, run_queue)
+        assert status == ScriptExecutionState.SUCCESS
+        assert kvm.clock() - started < 1
+    assert kvm.kvmd.pikvm_lib_snapshots == 0
+
+
+def test_click_with_no_video_does_not_wait(kvm, base_context, run_queue, monkeypatch):
+    monkeypatch.setattr(
+        sae_mod.ClickActionHelper, 'get_point_choice',
+        lambda *args, **kwargs: ((10, 11), (10, 11), [(10, 11)], [(10, 11)]),
+    )
+    kvm.kvmd.reachable = True
+    started = kvm.clock()
+
+    _, status, _, _, _, _ = kvm.executor.execute_action(click_action(), {}, base_context, run_queue)
+
+    assert status == ScriptExecutionState.SUCCESS
+    assert kvm.clock() - started < 5
+    assert kvm.pikvm.clicks == ['left']
 
 
 def test_interactive_controller_has_no_limit():
@@ -277,7 +284,7 @@ def test_parallel_detects_share_one_failed_screenshot(kvm, no_detect_input, monk
 
     parallel.start_processes(script_executor, actions)
 
-    assert kvm.pikvm.snapshots == 1
+    assert kvm.kvmd.requests == 1
     assert parallel.get_process(1) is None and parallel.get_process(3) is None
     assert isinstance(parallel.get_screenshot_failure(1), ScreenshotFailedError)
     assert parallel.get_screenshot_failure(3) is parallel.get_screenshot_failure(1)
@@ -306,7 +313,7 @@ def test_parallel_detects_share_one_failed_screenshot(kvm, no_detect_input, monk
 
     assert fake_self.status == ScriptExecutionState.FAILURE
     assert status_log.status == 'FAILURE'
-    assert 'no HDMI signal' in status_log.summary
+    assert 'does not answer' in status_log.summary
     assert executor_logger.configured == [actions[1]['script_logger']]
 
 
