@@ -270,8 +270,30 @@ class PiKVMDeviceManager(DeviceManager):
             'leds': keyboard.get('leds') or {},
         }
 
-    def hotkey(self, *keys):
-        return self.instance.hotkey(*keys)
+    def hotkey(self, keys):
+        """A chord, its keys as one list as every device manager takes them:
+        each key down in order, then up in reverse (ctrl, a: ctrl down, a down,
+        a up, ctrl up). This took *keys and passed the list on as one key, and
+        pikvm_lib's keyDown failed on it (unhashable type: 'list'), so no
+        hotkey worked on a PiKVM.
+
+        Every key is checked before any is sent, so a chord with a character
+        the keyboard has no key for presses nothing (UntypeableTextError). A
+        key that went down is released even if a later one fails, so no Ctrl
+        stays held on the target. Held and spaced like key_press: a target in
+        firmware drops back-to-back key events."""
+        keys = [keys] if isinstance(keys, str) else list(keys)
+        prepare_typed_keys(keys, [False] * len(keys))
+        pressed = []
+        try:
+            for key in keys:
+                self.instance.keyDown(key)
+                pressed.append(key)
+                time.sleep(KEY_HOLD_SECONDS)
+        finally:
+            for key in reversed(pressed):
+                self.instance.keyUp(key)
+                time.sleep(KEY_GAP_SECONDS)
     
     def mouse_down(self, x, y, button="left"):
         self.instance.send_mouse_move_event(x, y)
