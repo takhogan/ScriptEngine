@@ -101,16 +101,40 @@ class ScriptLogger:
                     with open(self.log_file_path, 'a', encoding='utf-8', errors='replace') as log_file:
                         log_file.write(message)
                         log_file.flush()
-            except queue.Empty:
-                continue
             except Exception as e:
-                import time
-                print(f"Error in writer thread: {e}. Message: {message}", file=sys.stderr)
-                time.sleep(1)  # Prevent tight loop on errors
-                raise e
+                # This thread is the process's only log writer: ending it here
+                # would silently drop every later line of the run. Lose this
+                # line, say so on stderr (rate-limited, the error may repeat
+                # for every line), and go on with the next one.
+                self._report_writer_error(e, message)
 
-    def __del__(self):
-        self._stop_writer_thread()
+    _WRITER_ERROR_REPORT_INTERVAL_S = 60
+    _writer_errors = 0
+    _writer_error_reported_at = None
+
+    def _report_writer_error(self, error, message):
+        import time
+        self._writer_errors += 1
+        now = time.monotonic()
+        if (self._writer_error_reported_at is not None
+                and now - self._writer_error_reported_at < self._WRITER_ERROR_REPORT_INTERVAL_S):
+            return
+        self._writer_error_reported_at = now
+        preview = str(message)[:200]
+        try:
+            print(
+                f"ScriptLogger: could not write a log line ({self._writer_errors} so far): "
+                f"{type(error).__name__}: {error}. Line: {preview!r}",
+                file=sys.stderr,
+                flush=True,
+            )
+        except Exception:
+            pass
+
+    # No __del__: the writer thread and its queue belong to the class, and
+    # copies (copy()) share them. A __del__ that stopped the writer ran
+    # whenever a copy handed to a thread was freed, and ended the writer for
+    # the rest of the run. The singleton itself is stopped by atexit.
 
     @classmethod
     def get_instance(cls):
