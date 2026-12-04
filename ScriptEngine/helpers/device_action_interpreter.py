@@ -57,23 +57,28 @@ class DeviceActionInterpreter:
 
         hid_before = DeviceActionInterpreter.hid_state(device_controller, target_system, device_params)
             
+        def refuse(refused):
+            script_logger.log('keyboardAction: {}'.format(refused), level='error')
+            script_logger.get_action_log().append_post_file(
+                'text',
+                'keyboardAction-log.txt',
+                'Refused: {}\n'.format(refused)
+            )
+            script_logger.get_action_log().set_summary('refused: {}'.format(refused))
+            return ScriptExecutionState.FAILURE, state, context
+
         if action_type == "hotkey":
-            hot_key_keys = []
-            raw_keys = keyboard_expression.strip().split(",")
-            
-            for key in raw_keys:
-                # Remove braces if present: {key} → key
-                clean_key = key.strip()
-                if clean_key.startswith('{') and clean_key.endswith('}'):
-                    clean_key = clean_key[1:-1]
-                if clean_key:  # Only add non-empty keys
-                    hot_key_keys.append(clean_key)
-            
+            hot_key_keys = DeviceActionInterpreter.parse_hotkey_keys(keyboard_expression)
             script_logger.log(f'HotKeyKeys {hot_key_keys}', level='debug')
-            
+
             hot_key_func = device_controller.get_device_action(target_system, 'hotkey', device_params)
             DeviceActionInterpreter._note_keys(action_log, hot_key_keys, False)
-            timed('hotkey', '+'.join(hot_key_keys), lambda: hot_key_func(hot_key_keys))
+            try:
+                # A PiKVM refuses a chord with a key it cannot type before
+                # pressing any of it.
+                timed('hotkey', '+'.join(hot_key_keys), lambda: hot_key_func(hot_key_keys))
+            except UntypeableTextError as refused:
+                return refuse(refused)
             typed_chars_log += ' '.join(hot_key_keys)
 
         elif action_type in ("keyDown", "keyUp", "keyPress"):
@@ -93,14 +98,7 @@ class DeviceActionInterpreter:
                 try:
                     keys, secret_flags = prepare(keys, secret_flags)
                 except UntypeableTextError as refused:
-                    script_logger.log('keyboardAction: {}'.format(refused), level='error')
-                    script_logger.get_action_log().append_post_file(
-                        'text',
-                        'keyboardAction-log.txt',
-                        'Refused: {}\n'.format(refused)
-                    )
-                    script_logger.get_action_log().set_summary('refused: {}'.format(refused))
-                    return ScriptExecutionState.FAILURE, state, context
+                    return refuse(refused)
             key_func = device_controller.get_device_action(target_system, device_action, device_params)
 
             DeviceActionInterpreter._note_keys(action_log, keys, any(secret_flags))
@@ -119,6 +117,20 @@ class DeviceActionInterpreter:
         script_logger.get_action_log().set_summary(typed_chars_log.strip())
         return ScriptExecutionState.SUCCESS, state, context
         
+    @staticmethod
+    def parse_hotkey_keys(expression):
+        """A hotkey expression's keys, in the order they go down: key names
+        separated by commas, each with or without braces ("ctrl,a",
+        "{ctrl},{a}"). A comma itself cannot be one of the keys."""
+        keys = []
+        for part in str(expression).strip().split(','):
+            key = part.strip()
+            if key.startswith('{') and key.endswith('}'):
+                key = key[1:-1]
+            if key:
+                keys.append(key)
+        return keys
+
     @staticmethod
     def _note_keys(action_log, keys, is_secret):
         """The keys about to be sent, as result fields; a secret's are masked
