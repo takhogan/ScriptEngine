@@ -76,6 +76,26 @@ def device_lane(device_action):
     return 'capture' if device_action in CAPTURE_LANE_ACTIONS else 'input'
 
 
+# A capture of a PiKVM that has not returned after this long is answered as
+# failed, and its device manager dropped so the next capture builds a new
+# one, on new connections. The thread it ran in cannot be stopped and finishes
+# on its own; until then the old manager is nobody's. Without this, one capture
+# that never returns holds the device's capture lane for good: on 2026-12-10 a
+# PiKVM capture waited in a websocket recv() with no timeout after a network
+# drop, and every capture_screen after it timed out until the process was
+# restarted. Only a PiKVM's manager is dropped: it holds nothing but its
+# connections, where an adb device's runs restarts under its own locks. Normal
+# PiKVM captures take a few seconds, and pikvm_lib's own snapshot up to ~30 s.
+KVM_CAPTURE_DEADLINE_SECONDS = float(os.environ.get('SCREENPLAN_KVM_CAPTURE_DEADLINE_SECONDS', '90'))
+
+
+def capture_deadline_seconds(device_key, device_action):
+    """The deadline for a request, or None for one that may run as long as it takes."""
+    if device_action in CAPTURE_LANE_ACTIONS and str(device_key).startswith('pikvm:'):
+        return KVM_CAPTURE_DEADLINE_SECONDS
+    return None
+
+
 # Requests run in worker threads (asyncio.to_thread), so a device action that
 # wedges leaves the event loop healthy and the process alive: the only symptom
 # is that the response frame never reaches stdout and deviceinterface.mjs fails
@@ -592,6 +612,13 @@ class DeviceController:
         self.devices[resolved.key] = manager
         return manager
 
+    def drop_device(self, target, device_params=None):
+        """Forget a device's manager, so the next request builds a new one.
+        Answers the manager dropped, or None when there was none."""
+        resolved = self._resolve_call(target, device_params)
+        with self._initialize_device_lock:
+            return self.devices.pop(resolved.key, None)
+
     def get_screenshot_failures(self, target, device_params=None) -> ScreenshotFailureTracker:
         resolved = self._resolve_call(target, device_params)
         if resolved.key not in self.screenshot_failures:
@@ -780,6 +807,25 @@ class DeviceController:
 
 
 
+class CaptureStalled(Exception):
+    """A capture missed its deadline (capture_deadline_seconds)."""
+
+
+def stalled_capture_answer(device_controller, inputs, deadline):
+    """The answer to a capture that missed its deadline (capture_deadline_seconds),
+    after dropping its device's manager. No "data": the controller answers a
+    request without it as failed."""
+    device_key = inputs[1]
+    try:
+        device_controller.drop_device(device_controller.device_id_to_device_type(device_key), {'deviceId': device_key})
+    except Exception as drop_error:
+        script_logger.log('DEVICE CONTROLLER: could not drop the manager of', device_key, drop_error, level='error')
+    message = '{} did not answer {} within {:.0f} s: its connection was dropped, and the next request opens a new one'.format(
+        device_key, inputs[2], deadline)
+    script_logger.log('DEVICE CONTROLLER:', message, level='error')
+    return {"data": None, "error": message, "code": "DEVICE_CAPTURE_STALLED"}
+
+
 async def get_device_lock(device_key: str, lane: str = 'input') -> asyncio.Lock:
     """Get or create the lock for one lane of a device (see CAPTURE_LANE_ACTIONS)."""
     async with device_locks_lock:
@@ -800,9 +846,20 @@ async def process_input(device_controller: DeviceController, inputs: list):
     # Wait for this lane of the device to be free
     async with device_lock:
         stall_watchdog = start_stall_watchdog(request_id, inputs)
+        deadline = capture_deadline_seconds(device_key, inputs[2])
         try:
             # Process the input in a thread pool (non-blocking for event loop)
-            output = await asyncio.to_thread(device_controller.parse_inputs, inputs)
+            work = asyncio.ensure_future(asyncio.to_thread(device_controller.parse_inputs, inputs))
+            if deadline:
+                done, _ = await asyncio.wait({work}, timeout=deadline)
+                if work not in done:
+                    # Its outcome, whenever it comes, is nobody's: retrieve it
+                    # so asyncio does not print it to stderr.
+                    work.add_done_callback(lambda future: future.cancelled() or future.exception())
+                    raise CaptureStalled()
+            output = await work
+        except CaptureStalled:
+            output = stalled_capture_answer(device_controller, inputs, deadline)
         except HostInputDeniedError as e:
             # No "data": the controller answers a request without it as failed,
             # where "device controller error" would read as done.
