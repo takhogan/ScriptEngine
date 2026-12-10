@@ -29,8 +29,12 @@ if 'PIKVM_LIB_LOG_FILE' not in os.environ:
     os.makedirs(LOGS_FOLDER, exist_ok=True)
     os.environ['PIKVM_LIB_LOG_FILE'] = os.path.join(LOGS_FOLDER, 'pikvm.log')
 
-from pikvm_lib import PiKVM
-from pikvm_lib.pikvm_websocket import PiKVMWebsocket
+from pikvm_lib import PiKVM as PiKVMClient
+from pikvm_lib.pikvm_websocket import PiKVMWebsocket as PiKVMWebsocketClient
+import requests
+import ssl
+import websocket
+from urllib.parse import urljoin
 import cv2
 import numpy
 import threading
@@ -56,6 +60,66 @@ STREAMER_WARMUP_SECONDS = 3.0
 SOURCE_STATE_TIMEOUT_SECONDS = STREAMER_WARMUP_SECONDS + 3.0
 SOURCE_STATE_POLL_SECONDS = 0.25
 NO_VIDEO_CAUSE = 'no HDMI signal: target asleep, off, disconnected, or in firmware that drives no display'
+
+# pikvm_lib sets no timeout on any request or websocket, so a call on a
+# connection the network dropped waits forever. On 2026-12-10 the device
+# controller's capture sat in the streamer websocket's recv() from 09:38 on,
+# after a ZeroTier drop, and every later capture_screen of the PiKVM queued
+# behind it (the capture lane is one at a time) and timed out, while engine
+# runs, each with new connections, captured fine. With these a dead
+# connection fails the call within seconds, and the next one reconnects.
+# (connect, read) for HTTP: read is the longest gap between bytes, so a
+# snapshot that is still arriving is not cut off.
+PIKVM_HTTP_TIMEOUT_SECONDS = (10.0, 15.0)
+# A websocket's connect, and each send and recv on it. pikvm_lib's streamer
+# wait reads messages in a loop and checks its 30 s limit between them, which
+# it never reached while one recv() waited forever. (websocket-client's
+# setdefaulttimeout does not reach pikvm_lib's sockets: it builds a
+# WebSocket() and calls connect(), which only take a timeout given to them.)
+PIKVM_WEBSOCKET_TIMEOUT_SECONDS = 15.0
+
+
+class PiKVMWebsocket(PiKVMWebsocketClient):
+    """pikvm_lib's websocket, connected with a timeout: its connect, and every
+    reconnect pikvm_lib makes on it (a failed ping or send), go through
+    _connect."""
+
+    def _connect(self):
+        retries = 0
+        last_exception = None
+        url = urljoin(self.base_url, self.base_wss)
+        while retries < self.max_retries:
+            try:
+                ws = websocket.WebSocket(sslopt={"cert_reqs": ssl.CERT_NONE}) if not self.certificate_trusted else websocket.WebSocket()
+                ws.connect(url, header=self.headers, timeout=PIKVM_WEBSOCKET_TIMEOUT_SECONDS)
+                return ws
+            except Exception as e:
+                last_exception = e
+                retries += 1
+                if retries < self.max_retries:
+                    self.logger.info(f"WebSocket connection attempt {retries} failed: {e}. Retrying in {self.retry_delay} seconds...")
+                    time.sleep(self.retry_delay)
+        self.logger.error(f"Failed to connect to WebSocket after {self.max_retries} attempts: {last_exception}")
+        raise last_exception
+
+
+class PiKVM(PiKVMClient):
+    """pikvm_lib's client, with a timeout on every HTTP request (its
+    constructor's info and auth requests included) and on its websocket."""
+
+    def __init__(self, hostname, username, password):
+        super().__init__(hostname, username, password, ws_client=None)
+        self.ws_client = PiKVMWebsocket(self.hostname, self.username, self.password, self.secret, self.certificate_trusted)
+
+    def _get(self, path, options=None):
+        url = self._call(path, options)
+        return requests.get(url, headers=self.headers, verify=self.certificate_trusted, timeout=PIKVM_HTTP_TIMEOUT_SECONDS)
+
+    def _post(self, path, options=None, **req_kwargs):
+        url = self._call(path, options)
+        req_kwargs.setdefault('timeout', PIKVM_HTTP_TIMEOUT_SECONDS)
+        return requests.post(url, headers=self.headers, verify=self.certificate_trusted, **req_kwargs)
+
 
 class PiKVMDeviceManager(DeviceManager):
     def __init__(self, hostname, username, password, input_source=None):
@@ -132,23 +196,55 @@ class PiKVMDeviceManager(DeviceManager):
         prompt, a sleeping or switched-off PC) cost every detect 30 s and
         could not be told apart from a PiKVM that cannot be reached."""
         with self.screenshot_lock:
-            self.start_streamer()
+            try:
+                return self.screenshot_unlocked()
+            except Exception:
+                # The streamer websocket may be the connection that failed
+                # (or one the network dropped without either side noticing):
+                # the next screenshot opens a new one rather than trusting it.
+                self.reset_streamer()
+                raise
+
+    def screenshot_unlocked(self):
+        self.start_streamer()
+        online = self.source_online()
+        if online:
+            frame = self.snapshot(allow_offline=False)
+            if frame is not None:
+                return self.live_frame(frame)
+            # The source went away between the two requests.
             online = self.source_online()
-            if online:
-                frame = self.snapshot(allow_offline=False)
-                if frame is not None:
-                    return self.live_frame(frame)
-                # The source went away between the two requests.
-                online = self.source_online()
-            if online is False:
-                frame = self.snapshot(allow_offline=True)
-                if frame is None:
-                    raise Exception('PiKVM streamer reports no video source ({}) and gave no no-video frame'.format(NO_VIDEO_CAUSE))
-                return self.no_video_frame(frame)
-            # kvmd did not report the source in time: pikvm_lib's own snapshot.
-            script_logger.log('PiKVMDeviceManager: {} streamer state did not report its source within {:.0f}s, taking pikvm_lib\'s snapshot'.format(
-                self.hostname, SOURCE_STATE_TIMEOUT_SECONDS), level='info')
-            return self.live_frame(self.pikvm_lib_snapshot())
+        if online is False:
+            frame = self.snapshot(allow_offline=True)
+            if frame is None:
+                raise Exception('PiKVM streamer reports no video source ({}) and gave no no-video frame'.format(NO_VIDEO_CAUSE))
+            return self.no_video_frame(frame)
+        # kvmd did not report the source in time: pikvm_lib's own snapshot.
+        # kvmd reports no source when it runs no streamer, which it does
+        # when our stream=1 websocket is gone on its side however alive it
+        # looks on ours, so it starts from a new one.
+        script_logger.log('PiKVMDeviceManager: {} streamer state did not report its source within {:.0f}s, taking pikvm_lib\'s snapshot on a new streamer websocket'.format(
+            self.hostname, SOURCE_STATE_TIMEOUT_SECONDS), level='info')
+        self.reset_streamer()
+        # Ours, so the websocket pikvm_lib waits on has a timeout: pikvm_lib
+        # opens one of its own, without, only when it finds none running.
+        self.start_streamer()
+        return self.live_frame(self.pikvm_lib_snapshot())
+
+    def reset_streamer(self):
+        """Close the streamer websocket and mark it inactive, so the next
+        screenshot (start_streamer, or pikvm_lib's own) opens a new one. Keys
+        sent in between reconnect it themselves: pikvm_lib pings before each
+        send and reconnects a closed websocket."""
+        ws_client = self.instance.ws_client
+        if ws_client is None:
+            return
+        try:
+            ws_client.close()
+        except Exception:
+            pass
+        ws_client.streamer_active = False
+        self.streamer_started_at = None
 
     def start_streamer(self):
         """Open the websocket that keeps kvmd's streamer running (stream=1),
