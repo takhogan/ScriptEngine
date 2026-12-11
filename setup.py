@@ -22,6 +22,9 @@ setup(
         #                            -e ../../packages/screenplan-contracts-py
         'screenplan-contracts-schemas @ git+https://github.com/takhogan/screenplan-contracts.git@main',
         'screenplan-contracts @ git+https://github.com/takhogan/screenplan-contracts-py.git@main',
+        # Finds this machine's controller and calls its local API (clients/screenplan_api.py).
+        # For local dev:  pip install -e ../../packages/screenplan-client-local-interface
+        'screenplan-client-local-interface @ git+https://github.com/takhogan/screenplan-client-local-interface.git@main',
         # Add other dependencies from setup/venv_requirements.txt
     ],
     entry_points={
