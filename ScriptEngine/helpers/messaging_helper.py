@@ -87,9 +87,7 @@ class MessagingHelper:
                 files.append((f'image_{idx}', (filename, image_bytes, 'image/jpeg')))
         
         request = ScreenPlanAPIRequest(
-            request_id=None,
             method='POST',
-            request_type='formData' if files else 'json',
             path='sendMessage',
             payload=message_obj,
             files=files

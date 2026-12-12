@@ -22,7 +22,7 @@ class FakeControllerAPI:
         self.requests = []
         self.created = 0
 
-    def send_request(self, request, retry=True):
+    def send_request(self, request):
         self.requests.append(request)
         if request.method == 'POST' and request.path == 'user-prompts':
             if self.create_result is None:
