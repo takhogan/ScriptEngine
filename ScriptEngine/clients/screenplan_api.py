@@ -12,9 +12,7 @@ script_logger = ScriptLogger()
 
 @dataclass
 class ScreenPlanAPIRequest:
-    request_id: Optional[str]
     method: Literal['GET', 'POST']
-    request_type: str
     path: str
     payload: Dict
     files: Optional[List[Tuple[str, Tuple[str, bytes, str]]]] = field(default=None)
@@ -31,10 +29,10 @@ class ScreenPlanAPI:
     def __init__(self):
         self.local = ClientLocalInterface(data_root=DATA_ROOT, timeout=None)
 
-    def send_request(self, request: ScreenPlanAPIRequest, retry: bool = True) -> Optional[Dict]:
+    def send_request(self, request: ScreenPlanAPIRequest) -> Optional[Dict]:
         """Answers the controller's JSON ({'data': text} for a text answer), or
-        None when the request failed. `retry` is kept for callers: the local
-        interface retries a 403 once itself."""
+        None when the request failed. The local interface retries a 403 once
+        itself, after a token rotation."""
         path = '/api/' + request.path.lstrip('/')
         script_logger.log(f'sending {request.method} request to {path}')
         if request.files:

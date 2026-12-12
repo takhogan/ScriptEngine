@@ -115,9 +115,7 @@ class CalendarActionHelper:
         script_logger.log(pre_log)
         
         request = ScreenPlanAPIRequest(
-            request_id=None,
             method='POST',
-            request_type='doCalendarAction',
             path='doCalendarAction',
             payload=payload
         )
@@ -172,9 +170,7 @@ class CalendarActionHelper:
         script_logger.log(pre_log)
         
         request = ScreenPlanAPIRequest(
-            request_id=None,
             method='POST',
-            request_type='getCalendarEvents',
             path='getCalendarEvents',
             payload=payload
         )

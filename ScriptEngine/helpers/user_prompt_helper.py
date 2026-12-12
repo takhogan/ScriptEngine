@@ -106,9 +106,7 @@ class UserPromptHelper:
 
             wait_ms = int(min(POLL_WAIT_MS, remaining * 1000))
             response = self.api_client.send_request(ScreenPlanAPIRequest(
-                request_id=None,
                 method='GET',
-                request_type='json',
                 path='user-prompts/{}?waitMs={}'.format(prompt['id'], wait_ms),
                 payload={}
             ))
@@ -146,9 +144,7 @@ class UserPromptHelper:
 
     def _create_prompt(self, payload):
         response = self.api_client.send_request(ScreenPlanAPIRequest(
-            request_id=None,
             method='POST',
-            request_type='json',
             path='user-prompts',
             payload=payload
         ))
@@ -158,9 +154,7 @@ class UserPromptHelper:
 
     def _cancel_prompt(self, prompt_id):
         self.api_client.send_request(ScreenPlanAPIRequest(
-            request_id=None,
             method='POST',
-            request_type='json',
             path='user-prompts/{}/cancel'.format(prompt_id),
             payload={}
         ))
