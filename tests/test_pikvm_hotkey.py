@@ -53,6 +53,8 @@ def kvm_manager(keyboard_instance):
     manager.instance = keyboard_instance
     manager.dummy_mode = False
     manager.hid_state = lambda: None
+    # The connection check before input has its own tests (test_pikvm_capture_hang).
+    manager.check_input_connection = lambda: None
     return manager
 
 
