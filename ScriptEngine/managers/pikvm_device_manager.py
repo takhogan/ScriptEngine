@@ -29,12 +29,7 @@ if 'PIKVM_LIB_LOG_FILE' not in os.environ:
     os.makedirs(LOGS_FOLDER, exist_ok=True)
     os.environ['PIKVM_LIB_LOG_FILE'] = os.path.join(LOGS_FOLDER, 'pikvm.log')
 
-from pikvm_lib import PiKVM as PiKVMClient
-from pikvm_lib.pikvm_websocket import PiKVMWebsocket as PiKVMWebsocketClient
-import requests
-import ssl
-import websocket
-from urllib.parse import urljoin
+from pikvm_lib import PiKVM
 import cv2
 import numpy
 import threading
@@ -61,69 +56,33 @@ SOURCE_STATE_TIMEOUT_SECONDS = STREAMER_WARMUP_SECONDS + 3.0
 SOURCE_STATE_POLL_SECONDS = 0.25
 NO_VIDEO_CAUSE = 'no HDMI signal: target asleep, off, disconnected, or in firmware that drives no display'
 
-# pikvm_lib sets no timeout on any request or websocket, so a call on a
-# connection the network dropped waits forever. On 2026-12-10 the device
+# pikvm_lib's timeouts, tighter than its defaults. Before it had any, a call on
+# a connection the network dropped waited forever: on 2026-12-10 the device
 # controller's capture sat in the streamer websocket's recv() from 09:38 on,
 # after a ZeroTier drop, and every later capture_screen of the PiKVM queued
-# behind it (the capture lane is one at a time) and timed out, while engine
-# runs, each with new connections, captured fine. With these a dead
-# connection fails the call within seconds, and the next one reconnects.
+# behind it. With these a dead connection fails the call within seconds, and
+# the next one reconnects.
 # (connect, read) for HTTP: read is the longest gap between bytes, so a
 # snapshot that is still arriving is not cut off.
 PIKVM_HTTP_TIMEOUT_SECONDS = (10.0, 15.0)
-# A websocket's connect, and each send and recv on it. pikvm_lib's streamer
-# wait reads messages in a loop and checks its 30 s limit between them, which
-# it never reached while one recv() waited forever. (websocket-client's
-# setdefaulttimeout does not reach pikvm_lib's sockets: it builds a
-# WebSocket() and calls connect(), which only take a timeout given to them.)
+# A websocket's connect, and each send and recv on it.
 PIKVM_WEBSOCKET_TIMEOUT_SECONDS = 15.0
-
-
-class PiKVMWebsocket(PiKVMWebsocketClient):
-    """pikvm_lib's websocket, connected with a timeout: its connect, and every
-    reconnect pikvm_lib makes on it (a failed ping or send), go through
-    _connect."""
-
-    def _connect(self):
-        retries = 0
-        last_exception = None
-        url = urljoin(self.base_url, self.base_wss)
-        while retries < self.max_retries:
-            try:
-                ws = websocket.WebSocket(sslopt={"cert_reqs": ssl.CERT_NONE}) if not self.certificate_trusted else websocket.WebSocket()
-                ws.connect(url, header=self.headers, timeout=PIKVM_WEBSOCKET_TIMEOUT_SECONDS)
-                return ws
-            except Exception as e:
-                last_exception = e
-                retries += 1
-                if retries < self.max_retries:
-                    self.logger.info(f"WebSocket connection attempt {retries} failed: {e}. Retrying in {self.retry_delay} seconds...")
-                    time.sleep(self.retry_delay)
-        self.logger.error(f"Failed to connect to WebSocket after {self.max_retries} attempts: {last_exception}")
-        raise last_exception
-
-
-class PiKVM(PiKVMClient):
-    """pikvm_lib's client, with a timeout on every HTTP request (its
-    constructor's info and auth requests included) and on its websocket."""
-
-    def __init__(self, hostname, username, password):
-        super().__init__(hostname, username, password, ws_client=None)
-        self.ws_client = PiKVMWebsocket(self.hostname, self.username, self.password, self.secret, self.certificate_trusted)
-
-    def _get(self, path, options=None):
-        url = self._call(path, options)
-        return requests.get(url, headers=self.headers, verify=self.certificate_trusted, timeout=PIKVM_HTTP_TIMEOUT_SECONDS)
-
-    def _post(self, path, options=None, **req_kwargs):
-        url = self._call(path, options)
-        req_kwargs.setdefault('timeout', PIKVM_HTTP_TIMEOUT_SECONDS)
-        return requests.post(url, headers=self.headers, verify=self.certificate_trusted, **req_kwargs)
+# A websocket the network dropped without either side noticing takes sends
+# without an error, so keys and clicks would go nowhere. The first input after
+# the websocket has been idle this long waits for kvmd's pong to a ping
+# (pikvm_lib's check_connection), and reconnects when none comes within
+# INPUT_CHECK_TIMEOUT_SECONDS. A burst of input pays for one check.
+INPUT_IDLE_CHECK_SECONDS = 10.0
+INPUT_CHECK_TIMEOUT_SECONDS = 3.0
 
 
 class PiKVMDeviceManager(DeviceManager):
     def __init__(self, hostname, username, password, input_source=None):
-        self.instance = PiKVM(hostname, username, password)
+        self.instance = PiKVM(
+            hostname, username, password,
+            http_timeout=PIKVM_HTTP_TIMEOUT_SECONDS,
+            ws_timeout=PIKVM_WEBSOCKET_TIMEOUT_SECONDS,
+        )
         if input_source is not None:
             self.input_source = input_source
             self.dummy_mode = True
@@ -139,6 +98,8 @@ class PiKVMDeviceManager(DeviceManager):
         self.streamer_started_at = None
         # Log threads take screenshots of their own; one websocket for all of them.
         self.screenshot_lock = threading.Lock()
+        # When input was last sent: see INPUT_IDLE_CHECK_SECONDS.
+        self.last_input_at = None
 
     
     def ensure_device_initialized(self):
@@ -226,8 +187,6 @@ class PiKVMDeviceManager(DeviceManager):
         script_logger.log('PiKVMDeviceManager: {} streamer state did not report its source within {:.0f}s, taking pikvm_lib\'s snapshot on a new streamer websocket'.format(
             self.hostname, SOURCE_STATE_TIMEOUT_SECONDS), level='info')
         self.reset_streamer()
-        # Ours, so the websocket pikvm_lib waits on has a timeout: pikvm_lib
-        # opens one of its own, without, only when it finds none running.
         self.start_streamer()
         return self.live_frame(self.pikvm_lib_snapshot())
 
@@ -236,14 +195,7 @@ class PiKVMDeviceManager(DeviceManager):
         screenshot (start_streamer, or pikvm_lib's own) opens a new one. Keys
         sent in between reconnect it themselves: pikvm_lib pings before each
         send and reconnects a closed websocket."""
-        ws_client = self.instance.ws_client
-        if ws_client is None:
-            return
-        try:
-            ws_client.close()
-        except Exception:
-            pass
-        ws_client.streamer_active = False
+        self.instance.reset_streamer()
         self.streamer_started_at = None
 
     def start_streamer(self):
@@ -261,14 +213,8 @@ class PiKVMDeviceManager(DeviceManager):
             except Exception:
                 pass
         self.instance.ws_client = None
-        self.instance.ws_client = PiKVMWebsocket(
-            self.instance.hostname,
-            self.instance.username,
-            self.instance.password,
-            self.instance.secret,
-            self.instance.certificate_trusted,
-            activate_streamer=True,
-        )
+        # With the client's websocket timeout, like every websocket it opens.
+        self.instance.ws_client = self.instance._new_websocket(activate_streamer=True)
         self.streamer_started_at = time.monotonic()
 
     def source_online(self):
@@ -329,11 +275,34 @@ class PiKVMDeviceManager(DeviceManager):
             self.set_screen_size(frame.shape[1], frame.shape[0])
         return frame
     
+    def check_input_connection(self):
+        """Before input, after the websocket has been idle INPUT_IDLE_CHECK_SECONDS:
+        wait for kvmd's pong, and reconnect when none comes (the reconnect's own
+        error, a PiKVM that cannot be reached, is raised). Under the screenshot
+        lock, so it never reads the websocket while a screenshot waits on it."""
+        if self.dummy_mode:
+            return
+        now = time.monotonic()
+        idle = self.last_input_at is None or now - self.last_input_at > INPUT_IDLE_CHECK_SECONDS
+        self.last_input_at = now
+        if not idle:
+            return
+        with self.screenshot_lock:
+            if self.instance.check_connection(timeout=INPUT_CHECK_TIMEOUT_SECONDS):
+                return
+            script_logger.log('PiKVMDeviceManager: {} websocket gave no pong within {:.0f}s; reconnected it before sending input'.format(
+                self.hostname, INPUT_CHECK_TIMEOUT_SECONDS), level='info')
+            ws_client = self.instance.ws_client
+            if ws_client is not None and getattr(ws_client, 'streamer_active', False):
+                # kvmd starts the stream again for the new connection.
+                self.streamer_started_at = time.monotonic()
+
     def key_down(self, key):
-        
+        self.check_input_connection()
         return self.instance.keyDown(key)
     
     def key_up(self, key):
+        self.check_input_connection()
         return self.instance.keyUp(key)
     
     def prepare_typed_keys(self, keys, secret_flags):
@@ -347,6 +316,7 @@ class PiKVMDeviceManager(DeviceManager):
         # Back-to-back key events get dropped by a target in firmware (the
         # BitLocker PIN prompt lost digits and its Enter), so hold each key
         # and leave a gap before the next one.
+        self.check_input_connection()
         self.instance.press(key, delay=KEY_HOLD_SECONDS)
         time.sleep(KEY_GAP_SECONDS)
     
@@ -380,6 +350,7 @@ class PiKVMDeviceManager(DeviceManager):
         firmware drops back-to-back key events."""
         keys = [keys] if isinstance(keys, str) else list(keys)
         prepare_typed_keys(keys, [False] * len(keys))
+        self.check_input_connection()
         pressed = []
         try:
             for key in keys:
@@ -392,10 +363,12 @@ class PiKVMDeviceManager(DeviceManager):
                 time.sleep(KEY_GAP_SECONDS)
     
     def mouse_down(self, x, y, button="left"):
+        self.check_input_connection()
         self.instance.send_mouse_move_event(x, y)
         return self.instance.send_mouse_event(button, "true")
     
     def mouse_up(self, x, y, button="left"):
+        self.check_input_connection()
         self.instance.send_mouse_move_event(x, y)
         return self.instance.send_mouse_event(button, "false")
     
@@ -412,6 +385,7 @@ class PiKVMDeviceManager(DeviceManager):
             script_logger.log('PiKVM CONTROLLER: script running in dummy mode, adb click and drag returning')
             return delta_x, delta_y
 
+        self.check_input_connection()
         traverse_x = source_x
         traverse_y = source_y
         for delta_pair in zip(delta_x, delta_y):
@@ -422,6 +396,7 @@ class PiKVMDeviceManager(DeviceManager):
         return delta_x, delta_y
     
     def click(self, x, y, button="left"):
+        self.check_input_connection()
         self.instance.send_mouse_move_event(x, y)
         return self.instance.send_click(button)
     
@@ -451,6 +426,7 @@ class PiKVMDeviceManager(DeviceManager):
             self.mouse_up(x2, y2)
     
     def scroll(self, delta):
+        self.check_input_connection()
         return self.instance.send_mouse_wheel_event(delta)
     
     def list_applications(self) -> dict[str, str]:
