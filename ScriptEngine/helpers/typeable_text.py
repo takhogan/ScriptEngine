@@ -6,7 +6,7 @@ CRLF was two presses of Enter, two line breaks in a Windows editor. A
 VDI_WriteFile that types the wrong bytes writes a wrong file, so a keyboard
 action's text is typed exactly or not at all (agent-toolkits plan §7, item 5).
 
-pikvm_lib refuses such text itself from the agent-toolkits branch on
+pikvm_lib refuses such text itself since takhogan/pikvm-lib e26217e
 (pikvm_lib.keymaps.TYPEABLE_CHARACTERS). This check is the engine's own, so the
 protection holds on a host still running an older pikvm_lib. The two sets are
 the same: printable ASCII, tab, "\\n" and "\\r", what the library's US-layout

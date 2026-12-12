@@ -1,5 +1,6 @@
 # -*- mode: python ; coding: utf-8 -*-
 import glob
+import importlib.util
 import os
 import subprocess
 import sys
@@ -48,6 +49,22 @@ if _nms_check.returncode != 0:
         "probably not a matching pair; install both from the same index URL.\n%s"
         % _nms_check.stderr.strip().splitlines()[-1]
     )
+
+# The build bundles whatever pikvm_lib the venv holds, and nothing reinstalls
+# the venv when setup/venv_requirements.txt moves its pin: check it is the
+# pinned one (setup/pinned_packages.py). SCREENPLAN_BUILD_ANY_PIKVM_LIB=1 builds
+# with another, for a local test build only.
+_pins_spec = importlib.util.spec_from_file_location(
+    'pinned_packages', os.path.join(os.getcwd(), 'setup', 'pinned_packages.py'))
+_pins = importlib.util.module_from_spec(_pins_spec)
+_pins_spec.loader.exec_module(_pins)
+_pikvm_lib_problem = _pins.pin_problem(
+    os.path.join(os.getcwd(), 'setup', 'venv_requirements.txt'), 'pikvm_lib')
+if _pikvm_lib_problem:
+    if os.environ.get('SCREENPLAN_BUILD_ANY_PIKVM_LIB') == '1':
+        print('script_engine.spec: building anyway (SCREENPLAN_BUILD_ANY_PIKVM_LIB=1): ' + _pikvm_lib_problem)
+    else:
+        raise SystemExit('script_engine.spec: ' + _pikvm_lib_problem)
 
 def package_metadata(*packages):
     """dist-info for packages that read their own version at import time.

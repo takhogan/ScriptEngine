@@ -135,7 +135,7 @@ class FakeWebsocket:
     def _ensure_connection(self):
         return True
 
-    def close(self):
+    def close(self, **kwargs):
         self.closed = True
         if self.streamer_active:
             self.kvmd.stop_streamer()
@@ -147,7 +147,8 @@ class FakePiKVM:
 
     kvmd = None
 
-    def __init__(self, hostname, username, password):
+    def __init__(self, hostname, username, password, **timeouts):
+        self.timeouts = timeouts
         self.hostname = hostname
         self.username = username
         self.password = password
@@ -161,6 +162,29 @@ class FakePiKVM:
         self.pressed = []
         self.clicks = []
         self.moves = []
+        self.connection_checks = 0
+        # Set for a websocket that gives no pong: check_connection reconnects it.
+        self.pong = True
+
+    def _new_websocket(self, activate_streamer=False):
+        return FakeWebsocket(self.kvmd, activate_streamer=activate_streamer)
+
+    def reset_streamer(self):
+        if self.ws_client is None or not self.ws_client.streamer_active:
+            return
+        self.ws_client.close(timeout=0)
+        self.ws_client.streamer_active = False
+
+    def check_connection(self, timeout=3.0, reconnect=True):
+        self.connection_checks += 1
+        if self.pong:
+            return True
+        if reconnect:
+            self.kvmd.answer()
+            self.pong = True
+            if self.ws_client.streamer_active:
+                self.kvmd.start_streamer()
+        return False
 
     def get_streamer_state(self):
         self.kvmd.answer()
@@ -190,15 +214,14 @@ class FakePiKVM:
     def send_click(self, button):
         self.clicks.append(button)
 
+    def send_mouse_wheel_event(self, delta):
+        self.wheel = getattr(self, 'wheel', []) + [delta]
+
 
 def install(monkeypatch, pikvm_mod, clock):
     """Replace pikvm_lib in the manager's module with a fake PiKVM; answers its kvmd."""
     kvmd = FakeKvmd(clock)
     monkeypatch.setattr(FakePiKVM, 'kvmd', kvmd)
     monkeypatch.setattr(pikvm_mod, 'PiKVM', FakePiKVM)
-    monkeypatch.setattr(
-        pikvm_mod, 'PiKVMWebsocket',
-        lambda *args, activate_streamer=False: FakeWebsocket(kvmd, activate_streamer=activate_streamer),
-    )
     monkeypatch.setattr(pikvm_mod, 'time', clock.as_time_module())
     return kvmd

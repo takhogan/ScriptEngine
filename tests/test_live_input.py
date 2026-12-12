@@ -326,6 +326,8 @@ def test_a_pikvm_live_drag_is_down_a_few_moves_up(monkeypatch):
     manager = PiKVMDeviceManager.__new__(PiKVMDeviceManager)
     manager.dummy_mode = False
     manager.instance = RecordingInput()
+    # The connection check before input has its own tests (test_pikvm_capture_hang).
+    manager.check_input_connection = lambda: None
     manager.live_drag(10, 10, 110, 60, 300)
     calls = [(name, args) for name, args, _ in manager.instance.calls]
     assert calls[0:2] == [('send_mouse_move_event', (10, 10)), ('send_mouse_event', ('left', 'true'))]
