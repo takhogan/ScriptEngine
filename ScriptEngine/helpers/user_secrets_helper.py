@@ -38,9 +38,7 @@ class UserSecretsHelper:
                 script_logger.get_action_log().set_status(secret_gate.NEEDS_APPROVAL)
                 raise
             request = ScreenPlanAPIRequest(
-                request_id=None,
                 method='GET',
-                request_type='getUserSecret',
                 path=f'getUserSecret/{action["actionData"]["secretName"]}',
                 payload={}
             )
@@ -65,9 +63,7 @@ class UserSecretsHelper:
 
         elif action["actionData"]["userSecretActionType"] == "updateSecret":
             request = ScreenPlanAPIRequest(
-                request_id=None,
                 method='POST',
-                request_type='updateUserSecret',
                 path='updateUserSecret',
                 payload={
                     'secretName': action["actionData"]["secretName"],
