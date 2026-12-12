@@ -2,31 +2,26 @@
 device's later captures.
 
 On 2026-12-10 the device controller's PiKVM capture sat in the streamer
-websocket's recv() for good after a network drop: pikvm_lib sets no timeout on
-any socket. The device's capture lane runs one capture at a time, so every
+websocket's recv() for good after a network drop: pikvm_lib then set no
+timeout on any socket. The device's capture lane runs one capture at a time, so every
 later capture_screen queued behind it and timed out, while engine runs, each
 with new connections, captured fine.
 
-The socket tests talk to a silent server on 127.0.0.1 (it accepts, or answers
-the websocket handshake, and then sends nothing), which is what a connection
-the network dropped looks like from this side. The rest use fake_pikvm.
+pikvm_lib has timeouts since takhogan/pikvm-lib e26217e, and its own tests
+check them against a silent server. These check that the manager uses them,
+and use fake_pikvm.
 """
 
 import asyncio
 import base64
-import hashlib
+import inspect
 import json
-import socket
 import sys
 import threading
-import time
 from pathlib import Path
-from types import SimpleNamespace
 
 import numpy as np
 import pytest
-import requests
-import websocket
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / 'script_actions'))
 
@@ -34,7 +29,6 @@ import ScriptEngine.managers.pikvm_device_manager as pikvm_mod
 from ScriptEngine import device_controller as dc
 from ScriptEngine.device_controller import DeviceController, capture_deadline_seconds, process_input
 from ScriptEngine.managers.pikvm_device_manager import PiKVMDeviceManager
-from pikvm_lib.pikvm_streamer import PiKVMStreamer
 
 from fake_pikvm import FakeClock, install
 
@@ -48,131 +42,76 @@ def logger_writes_somewhere(tmp_path_factory):
     return logger
 
 
-# ---- a server that goes silent ----------------------------------------------
+# ---- pikvm_lib's timeouts, as the manager uses them -------------------------
+# pikvm_lib's own tests cover the sockets: a silent server's HTTP request,
+# websocket recv and streamer wait all end within their timeouts.
 
-class SilentServer:
-    """Accepts connections on 127.0.0.1 and, with `websocket`, completes the
-    websocket handshake; then sends nothing, ever. Closed by stop()."""
+def test_the_installed_pikvm_lib_has_the_timeouts_the_manager_passes():
+    """An older pikvm_lib (before takhogan/pikvm-lib e26217e) rejects these
+    arguments with a TypeError, and has none of these methods."""
+    import pikvm_lib
 
-    def __init__(self, websocket_handshake=False):
-        self.websocket_handshake = websocket_handshake
-        self.listener = socket.socket()
-        self.listener.bind(('127.0.0.1', 0))
-        self.listener.listen()
-        self.port = self.listener.getsockname()[1]
-        self.connections = []
-        self.stopped = threading.Event()
-        threading.Thread(target=self.serve, daemon=True).start()
-
-    def serve(self):
-        while not self.stopped.is_set():
-            try:
-                connection, _ = self.listener.accept()
-            except OSError:
-                return
-            self.connections.append(connection)
-            if self.websocket_handshake:
-                request = b''
-                while b'\r\n\r\n' not in request:
-                    request += connection.recv(4096)
-                key = next(line.split(b':', 1)[1].strip() for line in request.split(b'\r\n')
-                           if line.lower().startswith(b'sec-websocket-key'))
-                accept = base64.b64encode(hashlib.sha1(key + b'258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest())
-                connection.sendall(b'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n'
-                                   b'Sec-WebSocket-Accept: ' + accept + b'\r\n\r\n')
-
-    def stop(self):
-        self.stopped.set()
-        self.listener.close()
-        for connection in self.connections:
-            connection.close()
+    parameters = inspect.signature(pikvm_lib.PiKVM.__init__).parameters
+    assert {'http_timeout', 'ws_timeout'} <= set(parameters)
+    for method in ('_new_websocket', 'reset_streamer', 'check_connection'):
+        assert callable(getattr(pikvm_lib.PiKVM, method, None)), method
 
 
-@pytest.fixture
-def silent_websocket():
-    server = SilentServer(websocket_handshake=True)
-    yield server
-    server.stop()
+def test_the_manager_passes_its_timeouts_to_pikvm_lib(manager):
+    assert manager.instance.timeouts == {
+        'http_timeout': pikvm_mod.PIKVM_HTTP_TIMEOUT_SECONDS,
+        'ws_timeout': pikvm_mod.PIKVM_WEBSOCKET_TIMEOUT_SECONDS,
+    }
 
 
-@pytest.fixture
-def silent_http():
-    server = SilentServer()
-    yield server
-    server.stop()
+def test_the_streamer_websocket_comes_from_pikvm_libs_factory(manager, kvmd, monkeypatch):
+    """So it has the client's websocket timeout, like every websocket pikvm_lib opens."""
+    built = []
+    factory = manager.instance._new_websocket
+    monkeypatch.setattr(manager.instance, '_new_websocket',
+                        lambda activate_streamer=False: built.append(activate_streamer) or factory(activate_streamer))
+    kvmd.video = True
+    manager.screenshot()
+    assert built == [True]
+    assert manager.instance.ws_client.streamer_active
 
 
-def local_websocket_client(port):
-    """The engine's PiKVMWebsocket, on ws:// to the local server: its own
-    _connect, without the PiKVM's TLS and login."""
-    client = pikvm_mod.PiKVMWebsocket.__new__(pikvm_mod.PiKVMWebsocket)
-    client.base_url = 'ws://127.0.0.1:{}/'.format(port)
-    client.base_wss = '/api/ws?stream=1'
-    client.headers = {}
-    client.certificate_trusted = True
-    client.max_retries = 1
-    client.retry_delay = 0
-    client.streamer_active = True
-    import logging
-    client.logger = logging.getLogger('test-pikvm')
-    client.ws = client._connect()
-    return client
+# ---- input checks the connection after an idle spell ------------------------
+
+def test_the_first_input_after_an_idle_spell_checks_the_connection(manager, clock):
+    manager.key_press('a')
+    manager.key_press('b')
+    clock.now += pikvm_mod.INPUT_IDLE_CHECK_SECONDS - 1
+    manager.click(10, 10)
+    assert manager.instance.connection_checks == 1
+
+    clock.now += pikvm_mod.INPUT_IDLE_CHECK_SECONDS + 1
+    manager.scroll(-5)
+    assert manager.instance.connection_checks == 2
+    assert manager.instance.pressed == ['a', 'b']
 
 
-def test_the_streamer_wait_ends_on_a_websocket_that_sends_nothing(monkeypatch, silent_websocket):
-    """pikvm_lib's own streamer wait, as in the stuck capture's stack: it ends
-    within its limit plus one read, where it waited forever before."""
-    monkeypatch.setattr(pikvm_mod, 'PIKVM_WEBSOCKET_TIMEOUT_SECONDS', 0.3)
-    client = local_websocket_client(silent_websocket.port)
-    assert client.ws.gettimeout() == 0.3
-    streamer = SimpleNamespace(ws_client=client, logger=client.logger)
+def test_input_on_a_websocket_that_gives_no_pong_reconnects_it_first(manager, kvmd, clock):
+    kvmd.video = True
+    manager.screenshot()
+    clock.now += 60
+    manager.instance.pong = False
+    checked_at = clock.now
 
-    started = time.monotonic()
-    assert PiKVMStreamer._await_streamer_initialization(streamer, timeout=1) is False
-    assert time.monotonic() - started < 3
+    manager.key_press('a')
 
-
-def test_a_recv_on_a_websocket_that_sends_nothing_times_out(monkeypatch, silent_websocket):
-    monkeypatch.setattr(pikvm_mod, 'PIKVM_WEBSOCKET_TIMEOUT_SECONDS', 0.3)
-    client = local_websocket_client(silent_websocket.port)
-    with pytest.raises(websocket.WebSocketTimeoutException):
-        client.get_json_message()
+    assert manager.instance.pong is True
+    assert manager.instance.pressed == ['a']
+    # kvmd restarts the stream for the new connection: warming up again.
+    assert manager.streamer_started_at == checked_at
 
 
-def bare_client():
-    """The engine's PiKVM client without its constructor's requests."""
-    client = pikvm_mod.PiKVM.__new__(pikvm_mod.PiKVM)
-    client.headers = {}
-    client.certificate_trusted = False
-    return client
-
-
-def test_an_http_request_to_a_server_that_sends_nothing_times_out(monkeypatch, silent_http):
-    monkeypatch.setattr(pikvm_mod, 'PIKVM_HTTP_TIMEOUT_SECONDS', (1.0, 0.3))
-    client = bare_client()
-    client._call = lambda path, options=None: 'http://127.0.0.1:{}{}'.format(silent_http.port, path)
-
-    started = time.monotonic()
-    with pytest.raises(requests.exceptions.ReadTimeout):
-        client._get('/api/streamer')
-    assert time.monotonic() - started < 3
-
-
-def test_every_request_has_a_timeout(monkeypatch):
-    sent = []
-    monkeypatch.setattr(pikvm_mod, 'requests', SimpleNamespace(
-        get=lambda url, **kwargs: sent.append(('get', url, kwargs)),
-        post=lambda url, **kwargs: sent.append(('post', url, kwargs)),
-    ))
-    client = bare_client()
-    client._call = lambda path, options=None: 'https://pikvm' + path
-
-    client._get('/api/streamer')
-    client._post('/api/hid/events/send_key', 'key=Enter')
-    client._post('/api/msd/write', timeout=600)
-
-    assert [kwargs['timeout'] for _, _, kwargs in sent] == [
-        pikvm_mod.PIKVM_HTTP_TIMEOUT_SECONDS, pikvm_mod.PIKVM_HTTP_TIMEOUT_SECONDS, 600]
+def test_input_fails_when_the_reconnect_cannot_reach_the_pikvm(manager, kvmd):
+    manager.instance.pong = False
+    kvmd.reachable = False
+    with pytest.raises(ConnectionError):
+        manager.key_press('a')
+    assert manager.instance.pressed == []
 
 
 # ---- the manager recovers after a failed capture ----------------------------
