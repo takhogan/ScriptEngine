@@ -26,3 +26,4 @@ dist/
 build/
 external/
 tessdata/
+paddle_models/

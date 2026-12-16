@@ -12,7 +12,7 @@ ScriptEngine is a powerful automation framework and backend engine for ScreenPla
 ### 🤖 Advanced Computer Vision
 - **Object Detection**: Template matching and feature-based object detection
 - **Image Processing**: OpenCV-powered image analysis and manipulation
-- **OCR Support**: Text extraction using Tesseract and EasyOCR
+- **OCR Support**: Text extraction using Tesseract and PaddleOCR
 
 ### 🔧 Rich Action Library
 - **Mouse Actions**: Click, drag, scroll, and smooth movement
@@ -36,6 +36,21 @@ ScriptEngine is a powerful automation framework and backend engine for ScreenPla
 1. **Python 3.8+** installed on your system
 2. **ADB (Android Debug Bridge)** for Android device support
 3. **Platform-specific dependencies** (see below)
+
+### PaddleOCR models
+
+imageToTextAction's `paddleOCR` engine (the default; `easyOCR` actions run it too)
+reads its models from `paddle_models/`, one detector and one recognizer per
+`modelSize` (`small`, `medium`, `high`; see `PADDLE_MODELS` in
+`ScriptEngine/helpers/image_to_text_action_helper.py`). `setup/setup.py` fetches
+them; to fetch them into an existing venv:
+
+```bash
+venv/bin/python setup/setup_paddle_models.py
+```
+
+`SCREENPLAN_PADDLE_MODEL_DIR` points the engine at another folder of the same
+layout. Without either, Paddle downloads a model into `~/.paddlex` on its first use.
 
 ### Platform-Specific Setup (Only if using imageToTextAction with tesseractOCR as the parser)
 

@@ -259,10 +259,11 @@ def test_color_compare_records_the_colours_and_score(configure_action, monkeypat
 def test_ocr_runs_are_parsed_from_the_engine_lines():
     from ScriptEngine.helpers.image_to_text_action_helper import ImageToTextActionHelper
     lines = ('Running with psm 8 (word) characterWhiteList none and output was: 42\n'
-             'Running easyOCR model with characterWhiteList 0123 and output was  12 3\n')
+             'Running PaddleOCR small (PP-OCRv6_small_det + PP-OCRv6_small_rec) with characterWhiteList 0123 and output was  12 3\n')
     assert ImageToTextActionHelper.ocr_runs(lines) == [
         {'settings': 'Running with psm 8 (word) characterWhiteList none', 'output': '42'},
-        {'settings': 'Running easyOCR model with characterWhiteList 0123', 'output': ' 12 3'},
+        {'settings': 'Running PaddleOCR small (PP-OCRv6_small_det + PP-OCRv6_small_rec) with characterWhiteList 0123',
+         'output': ' 12 3'},
     ]
 
 

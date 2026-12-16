@@ -1,11 +1,11 @@
 certifi
+chardet<6  # paddlex installs chardet; requests 2.32 warns on stderr at import from chardet 6 on
 charset-normalizer
 configobj
 configparser
 cx-Freeze
 cx-Logging
 dnspython
-easyocr
 future
 idna
 imageio
@@ -19,8 +19,10 @@ MouseInfo
 mss
 networkx
 numpy
-opencv-python
+opencv-contrib-python==4.10.0.84
 packaging
+paddleocr==3.8.0
+paddlepaddle==3.3.1
 pikvm_lib @ https://github.com/takhogan/pikvm-lib/archive/e26217e6d825d60e45211bda701558f5b5aadf7b.zip
 pillow
 psutil

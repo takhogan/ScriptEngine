@@ -74,7 +74,6 @@ class SystemScriptActionExecutor:
             self.calendar_action_helper = None
             self.user_prompt_helper = None
         self.match_merge_helper = MatchMergeHelper()
-        self.easy_ocr_reader = None
 
     def _resolve_tmp_file(self, file_name):
         """Locate a runtime jsonFileAction read target. Prefers `tmp/` (new
@@ -505,8 +504,8 @@ class SystemScriptActionExecutor:
             input_obj = DetectObjectHelper.get_detect_area(
                 action, state
             )
-            self.easy_ocr_reader = ImageToTextActionHelper.handle_image_to_text(
-                action, input_obj, state, self.io_executor, self.easy_ocr_reader
+            ImageToTextActionHelper.handle_image_to_text(
+                action, input_obj, state, self.io_executor
             )
             status = ScriptExecutionState.SUCCESS
         elif action["actionName"] == "contextSwitchAction":

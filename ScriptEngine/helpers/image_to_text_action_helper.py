@@ -1,4 +1,5 @@
 import os
+import sys
 import threading
 
 import numpy as np
@@ -15,6 +16,22 @@ script_logger = ScriptLogger()
 # DESKTOP-OJMDROM (2026-10-31) while a run-log upload was reading the same disk.
 _tesseract_apis = {}
 _tesseract_lock = threading.Lock()
+
+# PaddleOCR's detection and recognition models for each modelSize of a paddleOCR
+# action. The action names a size, not a model, so this mapping can change in an
+# engine release without a script migration. PP-OCRv6 has nothing above medium,
+# so high is the previous generation's server pair. Measured on a Mac, CPU, 4
+# threads (2026-12-09): small ~110 ms a read and ~1 GB per process, medium ~340 ms
+# and ~1 GB, high ~490 ms and ~2.5 GB.
+PADDLE_MODELS = {
+    'small': ('PP-OCRv6_small_det', 'PP-OCRv6_small_rec'),
+    'medium': ('PP-OCRv6_medium_det', 'PP-OCRv6_medium_rec'),
+    'high': ('PP-OCRv5_server_det', 'PP-OCRv5_server_rec'),
+}
+# One PaddleOCR per process and model size, kept for the run: building one loads
+# Paddle and its models (2-3.5 s cold).
+_paddle_ocrs = {}
+_paddle_lock = threading.Lock()
 
 
 class ImageToTextActionHelper:
@@ -193,48 +210,136 @@ class ImageToTextActionHelper:
         return outputs, inputs_log, post_log
 
     @staticmethod
-    def run_easy_ocr(action, image_to_text_input, easy_ocr_reader):
-        import easyocr 
-        post_log = ''
-        inputs_log = ''
+    def paddle_model_dir():
+        """The folder whose official_models/<model name>/ holds the Paddle models, or
+        None to let Paddle use its own cache (~/.paddlex), downloading on first use.
+        SCREENPLAN_PADDLE_MODEL_DIR wins; then paddle_models/ in a frozen build; then
+        <engine checkout>/paddle_models, which setup/setup_paddle_models.py fills."""
+        if os.environ.get('SCREENPLAN_PADDLE_MODEL_DIR'):
+            return os.environ['SCREENPLAN_PADDLE_MODEL_DIR']
+        if getattr(sys, 'frozen', False) and hasattr(sys, '_MEIPASS'):
+            candidates = [os.path.join(sys._MEIPASS, 'paddle_models')]
+        else:
+            candidates = [os.path.join(
+                os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'paddle_models'
+            )]
+        for candidate in candidates:
+            if os.path.isdir(os.path.join(candidate, 'official_models')):
+                return candidate
+        return None
 
-        if easy_ocr_reader is None:
-            script_logger.log('initializing easyOCR model...', level='debug')
-            easy_ocr_reader = easyocr.Reader(['en'], verbose=False)
-            script_logger.log('easyOCR model initialized', level='debug')
+    @staticmethod
+    def get_paddle_ocr(model_size):
+        """The process's PaddleOCR for this model size, built on first use.
+        Callers hold _paddle_lock: an instance is not safe to share between threads."""
+        paddle_ocr = _paddle_ocrs.get(model_size)
+        if paddle_ocr is not None:
+            return paddle_ocr
+        det_model, rec_model = PADDLE_MODELS[model_size]
+        # Paddle checks the model hosts on import unless told not to; hosts read
+        # their models from disk and must not wait on the network for that.
+        os.environ.setdefault('PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK', 'True')
+        model_dir = ImageToTextActionHelper.paddle_model_dir()
+        model_dirs = {}
+        if model_dir is not None:
+            model_dirs = {
+                'text_detection_model_dir': os.path.join(model_dir, 'official_models', det_model),
+                'text_recognition_model_dir': os.path.join(model_dir, 'official_models', rec_model),
+            }
+        script_logger.log('initializing PaddleOCR {} ({} + {}) from {}'.format(
+            model_size, det_model, rec_model, model_dir or "Paddle's own cache"
+        ), level='debug')
+        from paddleocr import PaddleOCR
+        paddle_ocr = PaddleOCR(
+            text_detection_model_name=det_model,
+            text_recognition_model_name=rec_model,
+            use_doc_orientation_classify=False,
+            use_doc_unwarping=False,
+            use_textline_orientation=False,
+            device='cpu',
+            cpu_threads=max(1, min(4, os.cpu_count() or 1)),
+            **model_dirs
+        )
+        _paddle_ocrs[model_size] = paddle_ocr
+        script_logger.log('PaddleOCR {} initialized'.format(model_size), level='debug')
+        return paddle_ocr
+
+    @staticmethod
+    def join_paddle_lines(texts, boxes):
+        """Paddle's text boxes as one string: grouped into lines by vertical overlap
+        (a box whose top is above the middle of the current line joins it), each line
+        left to right, lines top to bottom."""
+        items = sorted(
+            ((float(box[1]), float(box[3]), float(box[0]), text) for text, box in zip(texts, boxes)),
+            key=lambda item: (item[0], item[2])
+        )
+        lines = []
+        for item in items:
+            if lines and item[0] < (lines[-1][0][0] + lines[-1][0][1]) / 2:
+                lines[-1].append(item)
+            else:
+                lines.append([item])
+        return ' '.join(
+            ' '.join(item[3] for item in sorted(line, key=lambda item: item[2])) for line in lines
+        )
+
+    @staticmethod
+    def paddle_model_size(action):
+        """The action's modelSize: small when missing or blank, or when the action
+        still says easyOCR, which runs Paddle small since easyOCR left the engine."""
+        if action['actionData']['conversionEngine'] == 'easyOCR':
+            return 'small'
+        model_size = action['actionData'].get('modelSize') or 'small'
+        if model_size not in PADDLE_MODELS:
+            raise Exception('Unsupported PaddleOCR modelSize {}: use one of {}'.format(
+                model_size, ', '.join(PADDLE_MODELS)
+            ))
+        return model_size
+
+    @staticmethod
+    def run_paddle_ocr(action, image_to_text_input):
+        model_size = ImageToTextActionHelper.paddle_model_size(action)
+        det_model, rec_model = PADDLE_MODELS[model_size]
+        if action['actionData']['conversionEngine'] == 'easyOCR':
+            script_logger.log('easyOCR is no longer in the engine: running PaddleOCR small instead', level='info')
+
+        # Paddle reads 3-channel BGR images.
+        if len(image_to_text_input.shape) == 2:
+            paddle_input = cv2.cvtColor(image_to_text_input, cv2.COLOR_GRAY2BGR)
+        elif image_to_text_input.shape[2] == 4:
+            paddle_input = cv2.cvtColor(image_to_text_input, cv2.COLOR_BGRA2BGR)
+        else:
+            paddle_input = image_to_text_input
 
         script_logger.log('parsing text from image...', level='debug')
-        results = easy_ocr_reader.readtext(image_to_text_input)
+        with _paddle_lock:
+            paddle_ocr = ImageToTextActionHelper.get_paddle_ocr(model_size)
+            results = paddle_ocr.predict(paddle_input)
+        result = results[0] if results else {}
+        texts = list(result['rec_texts']) if 'rec_texts' in result else []
+        scores = list(result['rec_scores']) if 'rec_scores' in result else []
+        boxes = [list(box) for box in result['rec_boxes']] if 'rec_boxes' in result else []
 
-        # Get character whitelist from action data
+        # Every box is kept, whatever its score, as with easyOCR before it: a cut drops
+        # whole words without a trace.
+        for text, score, box in zip(texts, scores, boxes):
+            script_logger.log('Detected text: {} score: {:.3f} box: {}'.format(
+                text, float(score), [int(v) for v in box]
+            ), level='debug')
+
+        output = ImageToTextActionHelper.join_paddle_lines(texts, boxes)
+
         character_white_list = str(action["actionData"]["characterWhiteList"])
-
-        outputs = [[]]
-
-        # Every fragment is kept, whatever its confidence. A cut (this was 0.75) dropped whole words without a trace:
-        # on 368 test crops it dropped 137 of 800 correct fragments, raised the character error rate from 11% to 46%,
-        # and removed no junk, because easyOCR's detector returned nothing on crops with no text at all.
-        for bbox, text, confidence in results:
-            script_logger.log(f"Detected word: {text}", level='debug')
-            script_logger.log(f"Bounding box: {bbox}", level='debug')
-            script_logger.log(f"Confidence: {confidence}\n", level='debug')
-            outputs[0].append(text)
-
-        # Join all detected text first
-        outputs[0] = ' '.join(outputs[0])
-
-        # Apply character whitelist filter to the final output if specified
         if len(character_white_list) > 0:
-            original_output = outputs[0]
-            outputs[0] = ''.join(char for char in outputs[0] if char in character_white_list)
-            script_logger.log(f"Applied character whitelist '{character_white_list}' to output: '{original_output}' -> '{outputs[0]}'", level='debug')
+            original_output = output
+            output = ''.join(char for char in output if char in character_white_list)
+            script_logger.log(f"Applied character whitelist '{character_white_list}' to output: '{original_output}' -> '{output}'", level='debug')
 
-        input_results_log = 'Running easyOCR model with characterWhiteList {} and output was '.format(
+        inputs_log = 'Running PaddleOCR {} ({} + {}) with characterWhiteList {} and output was '.format(
+            model_size, det_model, rec_model,
             character_white_list if len(character_white_list) > 0 else 'none'
-        ) + outputs[0]
-        inputs_log += input_results_log + '\n'
-
-        return outputs, inputs_log, post_log, easy_ocr_reader
+        ) + output + '\n'
+        return [output], inputs_log, '', model_size
 
     @staticmethod
     def ocr_runs(inputs_log):
@@ -247,30 +352,44 @@ class ImageToTextActionHelper:
         return runs
 
     @staticmethod
-    def handle_image_to_text(action, input_obj, state, io_executor, easy_ocr_reader):
+    def handle_image_to_text(action, input_obj, state, io_executor):
         search_im = input_obj['screencap_im_bgr']
         # raw input (pre) image, kept at info+ so the action can be replayed.
         # When the input is an earlier action's logged output, this is that file.
         if script_logger.should_log('info'):
             log_image_file(script_logger, search_im, 'imageToTextAction-raw-input.png', 'pre')
 
-        image_to_text_input, pre_log = ImageToTextActionHelper.preprocess_image(
-            action, search_im
-        )
+        if action["actionData"]["conversionEngine"] in ("paddleOCR", "easyOCR"):
+            # PaddleOCR reads the input as captured, in color. The preprocessing
+            # (grayscale, the small-image upscale, contrast, invert, blur, binarize,
+            # border) is tuned for Tesseract and made every Paddle size read worse on
+            # the 2026-12-09 benchmark set, the high model most: 4 of 27 address bars
+            # exact with it, 13 without. So those settings apply to tesseractOCR only.
+            image_to_text_input, pre_log = search_im, 'Image Transformations:\n'
+        else:
+            image_to_text_input, pre_log = ImageToTextActionHelper.preprocess_image(
+                action, search_im
+            )
 
         is_image_to_text_debug_mode = "runMode" in action["actionData"] and action["actionData"][
             "runMode"] == "debug"
 
-        if action["actionData"]["conversionEngine"] == "tesseractOCR":
+        conversion_engine = action["actionData"]["conversionEngine"]
+        result = {}
+        if conversion_engine == "tesseractOCR":
             outputs, inputs_log, post_log = ImageToTextActionHelper.run_tesseract_ocr(
                 action, image_to_text_input, is_image_to_text_debug_mode
             )
-        elif action["actionData"]["conversionEngine"] == "easyOCR":
-            outputs, inputs_log, post_log, easy_ocr_reader = ImageToTextActionHelper.run_easy_ocr(
-                action, image_to_text_input, easy_ocr_reader
+            result['engine'] = 'tesseractOCR'
+        elif conversion_engine in ("paddleOCR", "easyOCR"):
+            # easyOCR left the engine: an action that still names it runs PaddleOCR small.
+            outputs, inputs_log, post_log, model_size = ImageToTextActionHelper.run_paddle_ocr(
+                action, image_to_text_input
             )
+            result['engine'] = 'paddleOCR'
+            result['modelSize'] = model_size
         else:
-            raise Exception('Unsupported OCR engine' + action["actionData"]["conversionEngine"])
+            raise Exception('Unsupported OCR engine ' + str(conversion_engine))
         post_log += '\n final primary output was:{}'.format(
             outputs[0]
         )
@@ -278,7 +397,7 @@ class ImageToTextActionHelper:
         script_logger.log(post_log)
         extracted_text = outputs[0].strip()
         script_logger.get_action_log().update_result({
-            'engine': action["actionData"]["conversionEngine"],
+            **result,
             'preprocessing': [step for step in pre_log.split('\n')[1:] if step],
             'runs': ImageToTextActionHelper.ocr_runs(inputs_log),
             'text': extracted_text,
@@ -302,8 +421,6 @@ class ImageToTextActionHelper:
                 extracted_text,
                 parsed_input_relative_path
             )
-
-        return easy_ocr_reader
 
     @staticmethod
     def create_parsed_input_post_image(

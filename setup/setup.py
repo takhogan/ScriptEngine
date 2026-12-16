@@ -2,6 +2,7 @@ import os
 import subprocess
 import sys
 
+from setup_paddle_models import setup_paddle_models
 from setup_tesseract import setup_tesseract
 
 # Virtual environments to create, each paired with setup/<name>_requirements.txt
@@ -46,6 +47,12 @@ for requirement_dir in requirement_dirs:
         except Exception as e:
             print(f'Error setting up tesseract for {requirement_dir}: {e}')
             failed.append(requirement_dir + ' (tesseract)')
+        # imageToTextAction's paddleOCR reads its models from paddle_models/, never downloading mid-run
+        try:
+            setup_paddle_models(env_python)
+        except Exception as e:
+            print(f'Error fetching PaddleOCR models for {requirement_dir}: {e}')
+            failed.append(requirement_dir + ' (PaddleOCR models)')
 
 if failed:
     print(f'\nSetup finished with errors in: {", ".join(failed)}')
