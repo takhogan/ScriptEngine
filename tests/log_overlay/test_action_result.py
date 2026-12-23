@@ -18,10 +18,23 @@ from .test_overlay_parity import screenshot
 
 # CONTRACTS_DIR: a checkout of the schemas to check against, such
 # as a worktree of them. Default: the one beside the engine.
-SCHEMA_PATH = Path(
-    os.environ.get('CONTRACTS_DIR')
-    or Path(__file__).resolve().parents[4] / 'packages' / 'screenplan-contracts'
-) / 'schemas' / 'script-action-result.schema.json'
+def _contracts_dir():
+    if os.environ.get('CONTRACTS_DIR'):
+        return Path(os.environ['CONTRACTS_DIR'])
+    here = Path(__file__).resolve()
+    if len(here.parents) > 4:
+        beside = here.parents[4] / 'packages' / 'screenplan-contracts'
+        if beside.exists():
+            return beside
+    # Else the installed screenplan-contracts-schemas, a dependency of the package.
+    try:
+        import screenplan_contracts_schemas
+    except ImportError:
+        return beside if len(here.parents) > 4 else here.parent
+    return Path(screenplan_contracts_schemas.__file__).parent
+
+
+SCHEMA_PATH = _contracts_dir() / 'schemas' / 'script-action-result.schema.json'
 
 
 def check_against_schema(document):
