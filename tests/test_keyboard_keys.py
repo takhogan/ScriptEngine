@@ -2,6 +2,7 @@
 # Copyright (C) 2024-2026 ScriptEngine Contributors
 """The engine's key names (common/keyboard_keys.py) are pyautogui's, without
 importing pyautogui to read a keyboard action (A2)."""
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -29,5 +30,7 @@ def test_importing_the_engine_needs_no_display():
             '"screenplan_client_local_interface") if m in sys.modules]\n'
             'assert not loaded, loaded')
     env = {'PATH': '', 'PYTHONPATH': str(ENGINE_ROOT)}
+    if 'SYSTEMROOT' in os.environ:  # Windows Python does not start without it
+        env['SYSTEMROOT'] = os.environ['SYSTEMROOT']
     completed = subprocess.run([sys.executable, '-c', code], env=env, capture_output=True, text=True, timeout=120)
     assert completed.returncode == 0, completed.stderr[-2000:]
