@@ -36,6 +36,7 @@ from typing import Dict, List, NamedTuple, Optional
 from ScriptEngine.managers.device_manager import DeviceManager
 from ScriptEngine.managers.device_secrets_manager import DeviceSecretsManager
 from ScriptEngine.common.script_engine_utils import DummyFile
+from ScriptEngine.common.device_errors import DeviceUnavailableError
 from ScriptEngine.common.screenshot_failures import ScreenshotFailureTracker, SCREENSHOT_FAILURE_LIMIT_SECONDS
 from ScriptEngine.common.logging.capture_log import CAPTURE_LOG, TAKEN_BY_ACTION
 
@@ -383,7 +384,7 @@ class DeviceController:
                 return ResolvedDevice(slot, key, device_type, 'file', self.input_source, self.input_source)
             if slot in HOST_DEFAULT_SLOTS:
                 return self._host(slot)
-            raise Exception(
+            raise DeviceUnavailableError(
                 'DEVICE CONTROLLER: action needs slot {}, and the run bound nothing to it: '
                 'add {}=<device> when starting the script{}.'.format(
                     slot, slot,
@@ -400,7 +401,7 @@ class DeviceController:
             return self._host(slot)
         params = self.get_device_params(value)
         if params is None:
-            raise Exception(
+            raise DeviceUnavailableError(
                 'DEVICE CONTROLLER: slot {} is bound to {}, which {} no longer holds. Reconnect it '
                 'on the controller, or bind a different device ({}=<device>).'.format(
                     slot, value, DEVICES_CONFIG_PATH, slot)
@@ -527,13 +528,13 @@ class DeviceController:
         """Raises when a v22-style call needs a device of a type the run did not bind."""
         slot = 'desktop0' if device_type == 'kvm' else 'phone0'
         if self.device_selection:
-            raise Exception(
+            raise DeviceUnavailableError(
                 'DEVICE CONTROLLER: this script has actions that require a {} device, and the run '
                 "was started with device '{}', but no configuration for that device exists in {}, "
                 'or it is not a {} device. Reconnect it on the controller, or bind a different '
                 'device ({}=<device>).'.format(device_type, self.device_selection, DEVICES_CONFIG_PATH, device_type, slot)
             )
-        raise Exception(
+        raise DeviceUnavailableError(
             'DEVICE CONTROLLER: this script has actions that require a {} device, but the run bound '
             'none: add {}=<device> when starting the script.'.format(device_type, slot)
         )
@@ -547,7 +548,7 @@ class DeviceController:
         """
         params = self.get_device_params(device_id)
         if params is None:
-            raise Exception(
+            raise DeviceUnavailableError(
                 "DEVICE CONTROLLER: device '{}' was requested for a {} action, but no "
                 'configuration for it exists in {}. Reconnect it on the controller, or '
                 'pick a different device.'.format(device_id, device_type, DEVICES_CONFIG_PATH)
@@ -699,12 +700,19 @@ class DeviceController:
     @staticmethod
     def get_device_params(device_key):
         params = None
-        with open(DEVICES_CONFIG_PATH, 'r') as devices_config_file:
-            devices_config = json.load(devices_config_file)
-            if device_key in devices_config:
-                params = devices_config[device_key]
-            else:
-                script_logger.log('DEVICE CONTROLLER: device config for ', device_key, ' not found! ', level='error')
+        try:
+            with open(DEVICES_CONFIG_PATH, 'r') as devices_config_file:
+                devices_config = json.load(devices_config_file)
+        except FileNotFoundError:
+            # No controller has registered a device on this machine (a bare
+            # `screenplan run`): every configured device is unknown.
+            script_logger.log('DEVICE CONTROLLER: no device config at', DEVICES_CONFIG_PATH,
+                              '- device', device_key, 'is unknown', level='error')
+            return None
+        if device_key in devices_config:
+            params = devices_config[device_key]
+        else:
+            script_logger.log('DEVICE CONTROLLER: device config for ', device_key, ' not found! ', level='error')
         script_logger.log('DEVICE CONTROLLER: loading args', params, level='debug')
         return params
     

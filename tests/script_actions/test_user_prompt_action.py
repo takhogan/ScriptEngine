@@ -87,11 +87,18 @@ def run(api, action, state=None, clock=None):
     return helper.handle_action(action, state if state is not None else make_state(), 'ChildScript')
 
 
-def test_user_prompt_action_server_absent(system_executor, base_context, run_queue):
+def test_user_prompt_action_server_absent_and_no_terminal_needs_the_user(system_executor, base_context, run_queue, monkeypatch):
+    """With no controller the prompt goes to the terminal (providers.py); with
+    no terminal either, the run stops with NEEDS_USER."""
+    from ScriptEngine.common.run_stops import UserInputRequired
+    monkeypatch.setattr(user_prompt_helper_mod, 'script_logger', FakeLogger())
     executor, _, _ = system_executor
-    action = make_action()
-    _, status, _, _, _, _ = executor.handle_action(action, {}, base_context, run_queue)
-    assert status == ScriptExecutionState.FAILURE
+    executor.user_prompt_helper.interactive = lambda: False
+    with pytest.raises(UserInputRequired) as stop:
+        executor.handle_action(make_action(), make_state(), base_context, run_queue)
+    assert stop.value.status == 'NEEDS_USER'
+    assert stop.value.exit_code == 4
+    assert stop.value.to_dict()['message'] == 'Enter the code'
 
 
 def test_text_answer_is_stored(logger):

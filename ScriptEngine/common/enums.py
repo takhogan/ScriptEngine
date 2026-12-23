@@ -15,6 +15,9 @@ class ScriptExecutionState(Enum):
     # The run stopped before a step that needs the user's approval (a getSecret
     # for a secret --approved-secrets does not list). Only ever a node status.
     NEEDS_APPROVAL = auto()
+    # The run stopped at a userPromptAction with nobody to ask: no controller
+    # and no interactive terminal (common/run_stops.py). Only ever a node status.
+    NEEDS_USER = auto()
 
 class ScriptExecutionStatusDetail(Enum):
     TIMED_OUT = auto()

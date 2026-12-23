@@ -1,8 +1,6 @@
 from typing import Dict, Optional, Literal, List, Tuple
 from dataclasses import dataclass, field
 
-from screenplan_client_local_interface import ClientLocalInterface, LocalInterfaceError
-
 from ScriptEngine.common.logging.script_logger import ScriptLogger
 from ScriptEngine.common.constants.script_engine_constants import DATA_ROOT
 
@@ -27,6 +25,14 @@ class ScreenPlanAPI:
     """
 
     def __init__(self):
+        # Only a run attached to a controller (--screen-plan-server-attached)
+        # gets here, so the package is an extra: screenplan[controller].
+        try:
+            from screenplan_client_local_interface import ClientLocalInterface
+        except ImportError as e:
+            raise ImportError(
+                '--screen-plan-server-attached needs screenplan-client-local-interface: '
+                "pip install 'screenplan[controller]'") from e
         self.local = ClientLocalInterface(data_root=DATA_ROOT, timeout=None)
 
     def send_request(self, request: ScreenPlanAPIRequest) -> Optional[Dict]:
@@ -43,9 +49,6 @@ class ScreenPlanAPI:
                 body=request.payload if request.method == 'POST' else None,
                 files=request.files or None,
             )
-        except LocalInterfaceError as e:
-            script_logger.log(f'Request failed: {e}', level='error')
-            return None
         except Exception as e:
             script_logger.log(f'Request failed: {e}', level='error')
             return None
