@@ -1,4 +1,3 @@
-from pyautogui import KEYBOARD_KEYS 
 import time
 
 from .random_variable_helper import RandomVariableHelper
@@ -10,7 +9,7 @@ from .user_secrets_helper import SecureSecret
 from .typeable_text import UntypeableTextError
 script_logger = ScriptLogger()
 
-KEYBOARD_KEYS = set(KEYBOARD_KEYS)
+from ScriptEngine.common.keyboard_keys import KEYBOARD_KEYS
 
 
 

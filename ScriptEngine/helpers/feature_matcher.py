@@ -52,7 +52,7 @@ class FeatureMatcher:
         cv2.imshow('img1 : ', img1)
         cv2.waitKey(0)
 
-        exit(0)
+        raise NotImplementedError('feature matching is an unfinished experiment')
         if len(good_matches) > MIN_MATCHES:
             src_points = np.float32([kp1[m.queryIdx].pt for m in good_matches]).reshape(-1, 1, 2)
             dst_points = np.float32([kp2[m.trainIdx].pt for m in good_matches]).reshape(-1, 1, 2)
