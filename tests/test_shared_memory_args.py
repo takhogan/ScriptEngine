@@ -236,8 +236,11 @@ def test_shutdown_without_wait_unlinks_in_use_blocks_when_their_task_ends():
     assert p._shared_args.block_names() == [name]
     assert future.result() == int(screenshot.astype(np.int64).sum())
     assert _eventually(lambda: p._shared_args.block_names() == [])
-    p.shutdown()  # joins the workers
-    assert not _segment_exists(name)
+    p.shutdown()
+    # Windows frees a block when its last handle closes, which for a block a
+    # worker cached is when that worker exits; a second shutdown() after
+    # shutdown(wait=False) does not wait for that on every Python version.
+    assert _eventually(lambda: not _segment_exists(name))
 
 
 def test_small_arrays_and_other_args_go_as_before(pool):
@@ -377,6 +380,9 @@ def test_blocks_hold_no_file_descriptors():
     assert sender.block_names() == []
 
 
+@pytest.mark.skipif(sys.platform == 'win32', reason=(
+    'cannot happen on Windows: a block lives while any handle is open, so a new '
+    'block cannot take the name of one a worker still has cached'))
 def test_a_worker_does_not_reuse_a_cached_block_whose_name_came_back():
     """On POSIX, once the main process unlinks a block, a later block can get the
     same random name while a worker still has the old one open in its cache.

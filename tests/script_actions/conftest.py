@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (C) 2024-2026 ScriptEngine Contributors
+import os
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -96,7 +98,8 @@ class FakeLogger:
         return self.action_log
 
     def get_log_path_prefix(self):
-        return "/tmp/test-log"
+        # The system temp folder, which is not /tmp on Windows.
+        return os.path.join(tempfile.gettempdir(), "test-log")
 
 
 class FakeIOExecutor:
