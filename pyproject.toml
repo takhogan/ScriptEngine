@@ -49,11 +49,11 @@ desktop = [
     "mss>=9",
     "pydirectinput-rgx; platform_system == 'Windows'",
 ]
-# PiKVM devices. pikvm-lib is GPL-3.0 and the engine needs the fork pinned in
-# setup/venv_requirements.txt (the timeouts PyPI's 0.5.0 lacks). A direct URL
-# cannot be uploaded to PyPI: see docs/publishing.md before publishing.
+# PiKVM devices. The engine needs the fork's timeouts, which PyPI's pikvm-lib
+# 0.5.0 lacks, so the fork is published as screenplan-pikvm-lib (GPL-3.0,
+# the same pikvm_lib module) until A10 replaces it with our own client.
 pikvm = [
-    "pikvm_lib @ https://github.com/takhogan/pikvm-lib/archive/e26217e6d825d60e45211bda701558f5b5aadf7b.zip",
+    "screenplan-pikvm-lib>=0.5.1,<0.6",
     "requests>=2.28",
 ]
 # iOS devices (read-only today). pymobiledevice3 is GPL-3.0-or-later. 8.0
