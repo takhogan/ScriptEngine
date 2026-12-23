@@ -311,6 +311,7 @@ def test_a_float_array_with_nan_is_not_copied_again():
     sender.close()
 
 
+@pytest.mark.skipif(sys.version_info < (3, 11), reason='max_tasks_per_child is Python 3.11+')
 @pytest.mark.parametrize('ending', ['shutdown', 'exit'])
 def test_worker_exits_and_engine_exit_leave_no_segments_or_warnings(tmp_path, ending):
     """Each task runs in a fresh worker (max_tasks_per_child=1), so workers that
