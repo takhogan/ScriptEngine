@@ -26,7 +26,10 @@ PyAutoGUI
 pydirectinput-rgx
 PyGetWindow
 pyinstaller
-pymobiledevice3
+# 8.x made usbmux.list_devices async and 9.x removed the DVT proxy the iOS
+# manager uses; construct-typing 0.8 breaks 7.x at import. Same as [ios].
+pymobiledevice3>=4.20.12,<8
+construct-typing>=0.7,<0.8
 pymongo
 PyMsgBox
 PyMySQL

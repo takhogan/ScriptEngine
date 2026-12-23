@@ -29,7 +29,7 @@ the detect that stopped it, under `withinResults` the scores of the chain.
 
 The request:
 
-    {"workspace": ".Workspace1.branch1", "scriptName": "PiKVM_Laptop_UnlockToDesktop",
+    {"workspace": ".Workspace1.branch1", "scriptName": "Example_SignIn",
      "actions": ["detectObject-21"] | null,
      "images": [{"id": "cap_x", "path": "/abs/cap_x.png"}, ...]}
 
