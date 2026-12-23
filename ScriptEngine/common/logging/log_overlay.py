@@ -70,6 +70,7 @@ earlier file rather than a copy.
 """
 import json
 import os
+import pathlib
 import re
 import threading
 import weakref
@@ -285,7 +286,11 @@ class LogImageStore:
 
     @staticmethod
     def _run_root(path):
-        relative = os.path.relpath(os.path.abspath(path), os.path.abspath(LOGS_FOLDER))
+        try:
+            relative = os.path.relpath(os.path.abspath(path), os.path.abspath(LOGS_FOLDER))
+        except ValueError:
+            # Windows: on another drive than the logs folder, so not inside it.
+            relative = '..'
         root = relative.replace('\\', '/').split('/')[0]
         if root == '..':
             # Outside the logs folder: only share within the same folder.
@@ -320,7 +325,12 @@ LOG_IMAGE_STORE = LogImageStore()
 
 
 def _href(target_path, html_path):
-    return os.path.relpath(os.path.abspath(target_path), os.path.dirname(os.path.abspath(html_path))).replace('\\', '/')
+    try:
+        return os.path.relpath(os.path.abspath(target_path), os.path.dirname(os.path.abspath(html_path))).replace('\\', '/')
+    except ValueError:
+        # Windows: the image is on another drive than the page, so no relative
+        # link reaches it; link the file itself.
+        return pathlib.Path(os.path.abspath(target_path)).as_uri()
 
 
 _renderer_js_source = None
