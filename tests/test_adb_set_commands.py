@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """set_commands reads the touch device from `adb shell getevent -p`, which it
 stops after a few seconds. A getevent that never exits must not hold the run:
 on 2026-11-22 one on a just-started BlueStacks instance held a run's first

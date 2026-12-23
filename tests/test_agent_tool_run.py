@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """A run the way the controller starts one for an agent tool call (agent-toolkits
 plan §7, §12): script_manager with --inputs-file and --approved-secrets, a
 data root of its own, and ScreenPlanAPI replaced so nothing reaches the

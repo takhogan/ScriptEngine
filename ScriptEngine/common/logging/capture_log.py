@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """When each screenshot was taken, and by what: an action result's `capture`.
 
 Result files from version 2 (action_result.py) say, for the image an action

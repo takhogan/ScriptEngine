@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """The key names a keyboard action may name in braces ({enter}, {f5}).
 
 The same names pyautogui accepts (its KEYBOARD_KEYS), kept here so that

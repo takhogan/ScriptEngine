@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """A PiKVM capture never waits forever, and one that hangs does not block the
 device's later captures.
 
@@ -49,7 +51,7 @@ def logger_writes_somewhere(tmp_path_factory):
 def test_the_installed_pikvm_lib_has_the_timeouts_the_manager_passes():
     """An older pikvm_lib (before takhogan/pikvm-lib e26217e) rejects these
     arguments with a TypeError, and has none of these methods."""
-    import pikvm_lib
+    pikvm_lib = pytest.importorskip('pikvm_lib', reason='needs the [pikvm] extra')
 
     parameters = inspect.signature(pikvm_lib.PiKVM.__init__).parameters
     assert {'http_timeout', 'ws_timeout'} <= set(parameters)

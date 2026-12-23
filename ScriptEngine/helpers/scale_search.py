@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """Matching a template at other sizes (docs/multiscale-template-matching.md).
 
 A scale (sx, sy) resizes the template, so its matches are in the searched

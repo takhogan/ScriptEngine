@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 from ScriptEngine.common.logging.script_action_log import DETACHED_ACTION_LOG, ScriptActionLog
 import sys
 import threading

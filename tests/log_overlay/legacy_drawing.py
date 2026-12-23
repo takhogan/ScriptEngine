@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """The log-image drawing code as it was before overlays, kept as the parity reference.
 
 Copied from ImageMatcher.create_result_im, ClickActionHelper.draw_point_choice /

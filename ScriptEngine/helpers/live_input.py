@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """The editor's live drag: what `click_and_drag x1 y1 x2 y2 live <durationMs>`
 asks for, and the short path every device type follows for it.
 

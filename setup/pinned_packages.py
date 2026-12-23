@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """Whether the venv holds a package from the URL setup/venv_requirements.txt pins
 it to.
 

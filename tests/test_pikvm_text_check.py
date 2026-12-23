@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """A keyboard action on a PiKVM types its text exactly or not at all (agent-toolkits
 plan §7, item 5). pikvm_lib sent a character it has no key for as Key{char},
 which the PiKVM ignores, and a CRLF as two Enters, so a VDI_WriteFile could

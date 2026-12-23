@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """A dropped copy of the ScriptLogger must not stop the run's log writer.
 
 The engine hands threads a copy of the logger (`script_logger.copy()`): the

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """The UI mapper's host jobs as agent tools (ui_graph_tools.py): agent_tools
 ui-graph-ingest, ui-graph-check and ui-graph-gc on a tiny data root.
 

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """--inputs-file: an agent tool call's inputs as literal values, assigned without
 eval, so typed text never becomes Python source (agent-toolkits plan §7,
 item 4). test_agent_tool_run.py runs them through script_manager end to end."""

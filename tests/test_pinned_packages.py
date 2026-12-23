@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """script_engine.spec refuses to build with a pikvm_lib other than the pinned one
 (setup/pinned_packages.py)."""
 

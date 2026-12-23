@@ -2,8 +2,6 @@ certifi
 charset-normalizer
 configobj
 configparser
-cx-Freeze
-cx-Logging
 dnspython
 easyocr
 future
@@ -55,3 +53,9 @@ urllib3
 watchdog
 Werkzeug
 zipp
+# ScreenPlan's own packages, which setup.py used to pin. The controller's
+# bundle needs screenplan-client-local-interface (--screen-plan-server-attached).
+# For local dev: pip install -e ../../packages/screenplan-contracts -e ../../packages/screenplan-contracts-py
+screenplan-contracts-schemas @ git+https://github.com/takhogan/screenplan-contracts.git@main
+screenplan-contracts @ git+https://github.com/takhogan/screenplan-contracts-py.git@main
+screenplan-client-local-interface @ git+https://github.com/takhogan/screenplan-client-local-interface.git@main

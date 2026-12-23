@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """What a PiKVM keyboard can type, checked before a key is sent.
 
 pikvm_lib sends a character it has no key for as Key{char} (KeyÉ), which the

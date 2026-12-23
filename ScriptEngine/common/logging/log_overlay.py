@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """Log overlays: annotated log images stored as drawing instructions.
 
 An action's annotated log image (match boxes, click points, drag paths, ...) is

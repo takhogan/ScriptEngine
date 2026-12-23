@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """Action result files: every action's {prefix}result.json (action_result.py)."""
 import glob
 import json

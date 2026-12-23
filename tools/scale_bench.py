@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """Benchmark of template matching on screens of another size
 (docs/multiscale-template-matching.md, "Measurements").
 

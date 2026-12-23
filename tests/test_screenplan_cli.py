@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """`screenplan run` (ScriptEngine/cli.py) end to end, in a subprocess with no
 display: run-result.json, --json, the exit codes, and scriptReference
 resolving a script folder's siblings first (A4, A5)."""
@@ -36,7 +37,19 @@ def result_of(completed):
     on_disk = json.loads((Path(result['runFolder']) / 'run-result.json').read_text(encoding='utf-8'))
     assert on_disk == result
     assert completed.returncode == result['exitCode'], completed.stderr[-3000:]
+    validate = schema_validator()
+    if validate is not None:
+        validate(result)
     return result
+
+
+def schema_validator():
+    """screenplan-contracts' validate_run_result (0.2 and later), or None."""
+    try:
+        from screenplan_contracts import validate_run_result
+    except ImportError:
+        return None
+    return validate_run_result
 
 
 def action(group, name, data, children=()):

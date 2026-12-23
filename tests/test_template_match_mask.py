@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """A template whose mask keeps every pixel is matched without the mask
 (ImageMatcher.template_match_mask): OpenCV's masked TM_CCOEFF_NORMED does
 several times the work of the unmasked one and scores the same. A real

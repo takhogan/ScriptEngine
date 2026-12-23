@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """A parallel detect's log_objs leave out the images the main process sent.
 
 The worker (DetectObjectHelper.handle_parallel_detect_object) replaces the

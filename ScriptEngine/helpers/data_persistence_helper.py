@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """dataPersistenceAction: where its files live, and its SQLite reads and writes.
 
 A relative filePath resolves under the script's assets folder,

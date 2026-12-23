@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 import os
 import threading
 
@@ -194,11 +196,11 @@ class ImageToTextActionHelper:
 
     @staticmethod
     def run_easy_ocr(action, image_to_text_input, easy_ocr_reader):
-        import easyocr 
         post_log = ''
         inputs_log = ''
 
         if easy_ocr_reader is None:
+            import easyocr  # the [ocr] extra
             script_logger.log('initializing easyOCR model...', level='debug')
             easy_ocr_reader = easyocr.Reader(['en'], verbose=False)
             script_logger.log('easyOCR model initialized', level='debug')

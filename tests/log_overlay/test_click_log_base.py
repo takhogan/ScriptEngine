@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """Click and drag logs are drawn on the screenshot their target was chosen from.
 
 A target from an input expression is drawn on that match's screenshot, in its

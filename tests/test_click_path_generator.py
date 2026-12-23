@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 import random
 
 from ScriptEngine.helpers.click_path_generator import ClickPathGenerator

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """A PiKVM whose target sends no video answers its no-video frame within a
 second or two, as a screen a script can detect and branch on, instead of
 waiting 30 s and failing the detect.

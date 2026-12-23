@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """keyboardAction's log: each key sent, with when, masked exactly where it came
 from a secret, and a PiKVM's report of its keyboard before and after."""
 import os

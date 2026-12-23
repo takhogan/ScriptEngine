@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """Keyboard and mouse input on the machine the engine runs on.
 
 On Windows every key and click goes through pydirectinput_rgx, which sends

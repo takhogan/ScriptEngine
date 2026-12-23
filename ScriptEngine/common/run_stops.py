@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """Run stops: a step the run cannot take without someone, so the whole run
 stops there with a status of its own instead of failing.
 

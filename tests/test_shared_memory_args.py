@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """CustomProcessPool sends large numpy arguments through shared memory
 (ScriptEngine/shared_memory_args.py): each array is copied once into a block of
 its own, tasks carry a reference to it, and workers map it read-only. These

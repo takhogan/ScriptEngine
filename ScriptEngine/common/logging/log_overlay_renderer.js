@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (C) 2024-2026 ScriptEngine Contributors
 // Renders a ScreenPlan log overlay (see log_overlay.py for the format).
 //
 // This file is inlined into every *.overlay.html log file, so opening one in a

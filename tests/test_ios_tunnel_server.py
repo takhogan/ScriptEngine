@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """Unit tests for the privileged iOS tunnel server entry point.
 
 Nothing here starts a tunnel - that needs root and a device. What is worth
@@ -9,6 +11,8 @@ the rest of the engine in with it.
 import ast
 
 import pytest
+
+pytest.importorskip('pymobiledevice3', reason='needs the [ios] extra')
 
 from ScriptEngine import ios_tunnel_server
 

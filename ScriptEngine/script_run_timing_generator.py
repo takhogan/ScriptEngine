@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """Where a finished run's wall-clock went, reconstructed from the action-log tree.
 
 Runs after the engine exits, like script_log_preview_generator, because every
