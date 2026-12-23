@@ -31,7 +31,7 @@ from ScriptEngine.common.constants.script_engine_constants import *
 from ScriptEngine.common.enums import ScriptExecutionState, ScriptExecutionStatusDetail
 from ScriptEngine.common.run_outputs import outputs_json_path_beside, write_outputs_json
 from ScriptEngine.common.device_slots import SlotInfo
-from ScriptEngine.common.secret_gate import SecretApprovalRequired, NEEDS_APPROVAL
+from ScriptEngine.common.run_stops import RunStopRequired
 from ScriptEngine.common.script_engine_utils import generate_context_switch_action,get_running_scripts, is_parallelizeable, datetime_to_local_str, state_eval, expression_text
 from .script_loader import parse_zip
 from .system_script_handler import SystemScriptHandler
@@ -374,10 +374,10 @@ class ScriptExecutor:
         else:
             try:
                 handle_action_result = self.script_action_executor.execute_action(action, self.state, self.context, self.run_queue, lazy_eval=lazy_eval)
-            except SecretApprovalRequired as approval:
+            except RunStopRequired as stop:
                 # The action does not know which script holds it; this executor does.
-                if approval.script is None:
-                    approval.script = self.props['script_name']
+                if stop.script is None:
+                    stop.script = self.props['script_name']
                 raise
 
         if not lazy_eval:
@@ -518,10 +518,10 @@ class ScriptExecutor:
                     ref_script_executor.run_one()
                 elif action["actionData"]["runMode"] == "runToFailure":
                     ref_script_executor.run_to_failure()
-            except SecretApprovalRequired:
+            except RunStopRequired as stop:
                 # The run stops here; each script node on the way up says why.
-                self.script_action_log.set_summary('needs approval')
-                self.script_action_log.set_status(NEEDS_APPROVAL)
+                self.script_action_log.set_summary(stop.summary)
+                self.script_action_log.set_status(stop.status)
                 raise
             finally:
                 if device_controller is not None:

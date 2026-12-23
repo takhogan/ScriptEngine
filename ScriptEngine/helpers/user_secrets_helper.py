@@ -1,5 +1,6 @@
 from ScriptEngine.common.logging.script_logger import ScriptLogger
-from ScriptEngine.clients.screenplan_api import ScreenPlanAPI, ScreenPlanAPIRequest
+# Light: screenplan-client-local-interface is imported only when a ScreenPlanAPI is built.
+from ScriptEngine.clients.screenplan_api import ScreenPlanAPI
 from ScriptEngine.common.enums import ScriptExecutionState
 from ScriptEngine.common.script_engine_utils import state_eval
 from ScriptEngine.common import secret_gate
@@ -19,8 +20,20 @@ class SecureSecret:
         return self._value
 
 class UserSecretsHelper:
-    def __init__(self):
-        self.api_client = ScreenPlanAPI()
+    """Runs a userSecretManagementAction against a secrets provider
+    (ScriptEngine/providers.py): the controller's when the run is attached to
+    one, else the keychain and SCREENPLAN_SECRET_<NAME>."""
+
+    def __init__(self, provider=None):
+        if provider is None:
+            from ScriptEngine.providers import ControllerSecretsProvider
+            provider = ControllerSecretsProvider(api_client=ScreenPlanAPI())
+        self.provider = provider
+
+    @property
+    def api_client(self):
+        """The controller client, for a helper on the controller's provider."""
+        return getattr(self.provider, 'api_client', None)
 
     def handle_action(self, action, state):
         if action["actionData"]["userSecretActionType"] == "getSecret":
@@ -37,16 +50,18 @@ class UserSecretsHelper:
                     'needs approval: secret {}'.format(action["actionData"]["secretName"]))
                 script_logger.get_action_log().set_status(secret_gate.NEEDS_APPROVAL)
                 raise
-            request = ScreenPlanAPIRequest(
-                method='GET',
-                path=f'getUserSecret/{action["actionData"]["secretName"]}',
-                payload={}
-            )
-            
-            response = self.api_client.send_request(request)
-            
-            if response is not None:
-                state[action["actionData"]["outputVarName"]] = SecureSecret(response.get('secret'))
+            from ScriptEngine.providers import SecretUnavailable
+            try:
+                secret_value = self.provider.get_secret(action["actionData"]["secretName"])
+            except SecretUnavailable as e:
+                script_logger.log('getSecret: {}'.format(e), level='error')
+                secret_value = None
+                found = False
+            else:
+                found = True
+
+            if found:
+                state[action["actionData"]["outputVarName"]] = SecureSecret(secret_value)
                 script_logger.get_action_log().add_post_file(
                     'text',
                     'getUserSecret-log.txt',
@@ -62,17 +77,18 @@ class UserSecretsHelper:
                 status = ScriptExecutionState.FAILURE
 
         elif action["actionData"]["userSecretActionType"] == "updateSecret":
-            request = ScreenPlanAPIRequest(
-                method='POST',
-                path='updateUserSecret',
-                payload={
-                    'secretName': action["actionData"]["secretName"],
-                    'secretValue': state_eval(action["actionData"]["inputExpression"], {}, state).get_value() if isinstance(state_eval(action["actionData"]["inputExpression"], {}, state), SecureSecret) else state_eval(action["actionData"]["inputExpression"], {}, state)
-                }
-            )
-            
-            response = self.api_client.send_request(request)
-            
+            from ScriptEngine.providers import SecretUnavailable
+            input_value = state_eval(action["actionData"]["inputExpression"], {}, state)
+            try:
+                self.provider.update_secret(
+                    action["actionData"]["secretName"],
+                    input_value.get_value() if isinstance(input_value, SecureSecret) else input_value
+                )
+                response = True
+            except SecretUnavailable as e:
+                script_logger.log('updateSecret: {}'.format(e), level='error')
+                response = None
+
             if response is not None:
                 script_logger.get_action_log().add_post_file(
                     'text',

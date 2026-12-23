@@ -264,6 +264,20 @@ def parse_script_file(
     }
 # self.use_library = use_library if use_library is not None \
 #             else (True if self.props['deploymentToLibrary'] == 'true' else False)
+SCRIPT_PATH_ENV = 'SCREENPLAN_SCRIPT_PATH'
+
+
+def script_search_path():
+    """The folders searched for a script before the library, in order:
+    $SCREENPLAN_SCRIPT_PATH, split on os.pathsep. `screenplan run ./MyScript`
+    sets it to the script folder's parent, so a scriptReference finds the
+    folder's siblings first (a repo of scripts runs in CI), then the library.
+    An environment variable rather than a module setting, so the detect and
+    parallel workers the run spawns search the same folders."""
+    value = os.environ.get(SCRIPT_PATH_ENV) or ''
+    return [folder for folder in value.split(os.pathsep) if folder]
+
+
 def _resolve_library_script_path(script_name, system_script, workspace):
     """Resolve a (non-zip) script directory to load from.
 
@@ -276,6 +290,10 @@ def _resolve_library_script_path(script_name, system_script, workspace):
     string when nothing exists (preserves the legacy `.zip` handling below for a
     `.zip` script_name).
     """
+    for search_dir in script_search_path():
+        candidate = os.path.join(search_dir, script_name).replace('\\', '/')
+        if os.path.isdir(candidate):
+            return candidate
     if not system_script:
         return SCRIPT_LIBRARY_FOLDER + '/' + workspace + '/' + script_name
     candidates = [

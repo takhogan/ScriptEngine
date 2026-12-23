@@ -12,6 +12,7 @@ gated.
 """
 
 from ScriptEngine.common.enums import ScriptExecutionState
+from ScriptEngine.common.run_stops import RunStopRequired
 
 NEEDS_APPROVAL = ScriptExecutionState.NEEDS_APPROVAL.name
 NEEDS_APPROVAL_FILENAME = 'needs_approval.json'
@@ -21,18 +22,22 @@ NEEDS_APPROVAL_EXIT_CODE = 3
 _approved_secrets = None
 
 
-class SecretApprovalRequired(Exception):
+class SecretApprovalRequired(RunStopRequired):
     """A getSecret reached a secret this run is not approved to read.
 
     `script` is the name of the script holding the action. The action does not
     know it, so the ScriptExecutor that ran the action fills it in on the way
     up (ScriptExecutor.handle_action)."""
 
+    status = NEEDS_APPROVAL
+    exit_code = NEEDS_APPROVAL_EXIT_CODE
+    filename = NEEDS_APPROVAL_FILENAME
+    summary = 'needs approval'
+
     def __init__(self, secret, action, script=None):
         self.secret = secret
-        self.action = action
-        self.script = script
-        super().__init__('secret {!r} needs the user\'s approval for this run ({})'.format(secret, action))
+        super().__init__(
+            'secret {!r} needs the user\'s approval for this run ({})'.format(secret, action), action, script)
 
     def to_dict(self):
         return {

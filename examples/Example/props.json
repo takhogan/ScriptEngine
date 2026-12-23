@@ -1,0 +1,33 @@
+{
+ "targetSystem": "none",
+ "width": null,
+ "height": null,
+ "scriptMode": "train",
+ "deploymentToLibrary": false,
+ "devices": [
+  {
+   "slot": "phone0",
+   "kind": "phone",
+   "description": "any phone, or the sim pack in sim/"
+  }
+ ],
+ "scriptReference": {
+  "actionName": "scriptReference",
+  "actionGroup": 0,
+  "childGroups": [],
+  "parentGroups": [],
+  "actionData": {
+   "targetSystem": "none",
+   "scriptName": "Example",
+   "scriptAttributes": [],
+   "branchingBehavior": "firstMatch",
+   "actionOrder": "sequential",
+   "scriptMaxActionAttempts": "5",
+   "onOutOfActionAttempts": "returnFailure",
+   "runMode": "run",
+   "libraryScript": false,
+   "postActionDelay": "0"
+  }
+ },
+ "scriptType": "library"
+}

@@ -210,14 +210,46 @@ async def close_threads_and_processes(io_executor, process_executor, timeout=30)
     import asyncio
     await asyncio.gather(io_executor.soft_shutdown(script_logger, timeout), process_executor.soft_shutdown(script_logger, timeout))
 
-def load_and_run(script_name, script_id, timeout, constants=None, start_time=None, start_time_str : str=None, device_details=None, system_script=False, screen_plan_server_attached=False, read_env=False, write_env=False, workspace="Default", restart_device_on_crash=False, literal_inputs=None, approved_secrets=None):
+# The last run's run-result.json document, for a caller in this process
+# (`screenplan run`, ScriptEngine/cli.py).
+LAST_RUN_RESULT = None
+
+
+def write_run_result_file(run_folder, run_record):
+    """{run folder}/run-result.json (common/run_result.py), beside outputs.json."""
+    global LAST_RUN_RESULT
+    import os
+    from ScriptEngine.common.run_outputs import outputs_document, outputs_from_state
+    from ScriptEngine.common.run_result import RUN_RESULT_FILENAME, build_run_result, write_run_result
+    try:
+        main_script = run_record.get('main_script')
+        state = main_script.state if main_script is not None else {}
+        outputs = outputs_document(outputs_from_state(run_record.get('output_names') or [], state))['outputs']
+        document = build_run_result(run_record, run_folder, outputs)
+        LAST_RUN_RESULT = document
+        write_run_result(os.path.join(run_folder, RUN_RESULT_FILENAME), document)
+    except Exception as e:
+        script_logger.log('SCRIPT MANAGER: could not write the run\'s run-result.json', e, level='error')
+
+
+def load_and_run(script_name, script_id, timeout, constants=None, start_time=None, start_time_str : str=None, device_details=None, system_script=False, screen_plan_server_attached=False, read_env=False, write_env=False, workspace="Default", restart_device_on_crash=False, literal_inputs=None, approved_secrets=None, started_by=None):
     """Runs the script. literal_inputs are --inputs-file's values; approved_secrets
     is --approved-secrets (None: no secret gate). However the run ends, the run
-    folder gets an outputs.json (write_root_outputs)."""
+    folder gets an outputs.json (write_root_outputs) and a run-result.json
+    (write_run_result_file)."""
+    import datetime
+    import os
     from ScriptEngine.common import secret_gate
     run_folder = script_logger.get_log_folder()
     secret_gate.configure(approved_secrets)
-    run_record = {}
+    run_record = {
+        'script_name': script_name,
+        'run_id': script_id,
+        'started_at': start_time if start_time is not None else datetime.datetime.now(datetime.timezone.utc),
+        'started_by': started_by or ('controller' if screen_plan_server_attached else 'cli'),
+        'script_commit': os.environ.get('SCREENPLAN_SCRIPT_COMMIT') or None,
+        'script_path': os.environ.get('SCREENPLAN_SCRIPT_FOLDER') or None,
+    }
     try:
         _load_and_run(
             script_name, script_id, timeout, constants=constants, start_time=start_time,
@@ -226,8 +258,18 @@ def load_and_run(script_name, script_id, timeout, constants=None, start_time=Non
             workspace=workspace, restart_device_on_crash=restart_device_on_crash,
             literal_inputs=literal_inputs, run_record=run_record
         )
+    except SystemExit:
+        raise
+    except BaseException as e:
+        # Raised before the run's own handler (a script that would not load,
+        # device bindings that do not parse): the run never started.
+        if run_record.get('error') is None:
+            run_record['error'] = e
+        raise
     finally:
+        run_record['ended_at'] = datetime.datetime.now(datetime.timezone.utc)
         write_root_outputs(run_folder, run_record)
+        write_run_result_file(run_folder, run_record)
 
 
 def check_run_bindings(device_controller, script_object, system_script, workspace):
@@ -254,29 +296,35 @@ def check_run_bindings(device_controller, script_object, system_script, workspac
     for warning in warnings:
         script_logger.log(warning, level='error')
     if errors:
-        raise Exception('\n'.join(errors))
+        from ScriptEngine.common.device_errors import DeviceUnavailableError
+        raise DeviceUnavailableError('\n'.join(errors))
 
 
-def end_run_for_approval(approval, run_folder, root_action_log):
-    """The run reached a secret it is not approved to read (secret_gate). Says
-    so where the controller looks: needs_approval.json, and NEEDS_APPROVAL as
-    the root action log's status, written before this returns. No errors.txt
-    and nothing on stderr, either of which would make the run an ERROR."""
+def end_run_for_stop(stop, run_folder, root_action_log):
+    """The run reached a step it cannot take without someone (run_stops.py): a
+    secret it is not approved to read (NEEDS_APPROVAL), or a prompt with nobody
+    to ask (NEEDS_USER). Says so where the controller looks: the stop's file
+    (needs_approval.json, needs_user.json), and its status as the root action
+    log's, written before this returns. No errors.txt and nothing on stderr,
+    either of which would make the run an ERROR."""
     import json
     import os
-    from ScriptEngine.common import secret_gate
     script_logger.log(
-        'SCRIPT MANAGER: run stopped for approval: secret {} in {} ({})'.format(
-            approval.secret, approval.script, approval.action),
+        'SCRIPT MANAGER: run stopped ({}): {} in {} ({})'.format(stop.status, stop, stop.script, stop.action),
         level='error'
     )
-    with open(os.path.join(run_folder, secret_gate.NEEDS_APPROVAL_FILENAME), 'w', encoding='utf-8') as needs_approval_file:
-        json.dump(approval.to_dict(), needs_approval_file)
+    with open(os.path.join(run_folder, stop.filename), 'w', encoding='utf-8') as stop_file:
+        json.dump(stop.to_dict(), stop_file)
     if root_action_log is not None:
-        root_action_log.add_supporting_file_reference('text', secret_gate.NEEDS_APPROVAL_FILENAME, log_header=False, force=True)
-        root_action_log.set_summary('needs approval: secret {}'.format(approval.secret))
-        root_action_log.set_status(secret_gate.NEEDS_APPROVAL)
+        root_action_log.add_supporting_file_reference('text', stop.filename, log_header=False, force=True)
+        secret = getattr(stop, 'secret', None)
+        root_action_log.set_summary('{}: secret {}'.format(stop.summary, secret) if secret else stop.summary)
+        root_action_log.set_status(stop.status)
         root_action_log.flush_now()
+
+
+# The name it had while approval was the only stop.
+end_run_for_approval = end_run_for_stop
 
 
 def _load_and_run(script_name, script_id, timeout, constants=None, start_time=None, start_time_str : str=None, device_details=None, system_script=False, screen_plan_server_attached=False, read_env=False, write_env=False, workspace="Default", restart_device_on_crash=False, literal_inputs=None, run_record=None):
@@ -296,7 +344,7 @@ def _load_and_run(script_name, script_id, timeout, constants=None, start_time=No
     if literal_inputs:
         # The values go to inputs.txt; a value can be 100 KB of file content.
         script_logger.log('inputs from --inputs-file : ', sorted(literal_inputs), level='info')
-    from ScriptEngine.common.secret_gate import SecretApprovalRequired, NEEDS_APPROVAL_EXIT_CODE
+    from ScriptEngine.common.run_stops import RunStopRequired
     run_folder = script_logger.get_log_folder()
     run_record = {} if run_record is None else run_record
     # Runs off the main thread; ScriptExecutor.check_if_done raises between
@@ -305,6 +353,9 @@ def _load_and_run(script_name, script_id, timeout, constants=None, start_time=No
     disk_space_stop = disk_space_monitor.start(script_logger.get_log_folder())
     from ScriptEngine.script_loader import parse_script
     script_object = parse_script(script_name, system_script, workspace)
+    run_record['script_loaded'] = True
+    from ScriptEngine.common.run_result import read_script_identity
+    run_record['script_identity'] = read_script_identity(script_object['props'].get('dir_path'))
     from ScriptEngine.common.run_outputs import script_output_names
     run_record['output_names'] = script_output_names(script_object)
     # Device slots: the --device values are a binding list, slot=device. The
@@ -323,6 +374,7 @@ def _load_and_run(script_name, script_id, timeout, constants=None, start_time=No
     script_logger.log('SCRIPT MANAGER: device bindings', device_bindings,
                       'every slot: ' + all_slots_value if all_slots_value else '', level='info')
     run_record['device_bindings'] = dict(device_bindings)
+    run_record['all_slots_value'] = all_slots_value
     try:
         with open(os.path.join(run_folder, 'device_bindings.json'), 'w', encoding='utf-8') as bindings_file:
             json.dump({'bindings': device_bindings, 'allSlots': all_slots_value}, bindings_file)
@@ -335,7 +387,7 @@ def _load_and_run(script_name, script_id, timeout, constants=None, start_time=No
         from ScriptEngine.managers.simulated_device_manager import seed_engine
         seed_engine(device_params.get('seed', 0))
     errored = False
-    needs_approval = False
+    run_stop = None
     root_action_log = None
     from ScriptEngine.device_controller import DeviceController
     from ScriptEngine.script_executor import ScriptExecutor
@@ -418,6 +470,7 @@ def _load_and_run(script_name, script_id, timeout, constants=None, start_time=No
             # The run's root node, 00001-scriptReference-0: the controller takes
             # the run's status from it.
             root_action_log = script_logger.get_action_log()
+            run_record['root_action_log'] = root_action_log
             # force keeps the global run log as a supporting file even at error
             # level, where supporting artifacts are otherwise dropped.
             script_logger.get_action_log().add_supporting_file_reference('text', 'global-stdout.txt', log_header=False, force=True)
@@ -433,11 +486,18 @@ def _load_and_run(script_name, script_id, timeout, constants=None, start_time=No
                 main_script.handle_action(
                     script_object['props']['scriptReference']
                 )
-        except SecretApprovalRequired as approval:
+        except RunStopRequired as stop:
             asyncio.run(close_threads_and_processes(io_executor, process_executor))
-            end_run_for_approval(approval, run_folder, root_action_log)
-            needs_approval = True
+            end_run_for_stop(stop, run_folder, root_action_log)
+            run_stop = stop
+            run_record['run_stop'] = stop
         except:
+            run_record['error'] = sys.exc_info()[1]
+            try:
+                current_action_log = script_logger.get_action_log()
+                run_record['error_action'] = current_action_log.name if current_action_log is not root_action_log else None
+            except Exception:
+                pass
             script_logger.log('Script Execution interrupted by exception', level='error')
             asyncio.run(close_threads_and_processes(io_executor, process_executor))
 
@@ -468,8 +528,8 @@ def _load_and_run(script_name, script_id, timeout, constants=None, start_time=No
     disk_space_stop.set()
     log_run_summary(locals().get('process_executor'))
     script_logger.log('Script Manager process completed', level='error')
-    if needs_approval:
-        sys.exit(NEEDS_APPROVAL_EXIT_CODE)
+    if run_stop is not None:
+        sys.exit(run_stop.exit_code)
     if errored:
         sys.exit(1)
     # script_logger.log('completed script ', script_name, datetime.datetime.now())
@@ -478,7 +538,34 @@ def _load_and_run(script_name, script_id, timeout, constants=None, start_time=No
 
 # print(f"Final Method initialization took {time.time() - start_time:.2f} seconds", flush=True)
 
+def redirect_stdout_to_stderr():
+    """Points file descriptor 1 (and sys.stdout) at stderr; answers a file on
+    the original stdout, for print_run_result."""
+    import os
+    import sys
+    sys.stdout.flush()
+    saved = os.dup(1)
+    os.dup2(2, 1)
+    return os.fdopen(saved, 'w', encoding='utf-8')
+
+
+def print_run_result(json_stdout):
+    """With --json: the run's run-result.json, on the original stdout."""
+    import json
+    import sys
+    if json_stdout is None:
+        return
+    try:
+        sys.stdout.flush()
+    except Exception:
+        pass
+    json.dump(LAST_RUN_RESULT, json_stdout, indent=2)
+    json_stdout.write('\n')
+    json_stdout.flush()
+
+
 def main():
+    json_stdout = None
     import multiprocessing
     import os
     import sys
@@ -524,7 +611,14 @@ def main():
                             help='When reconnecting to the device fails, stop the device, wait a few seconds, '
                                  'start it again and retry the connection. Keeps retrying until the script end time.')
         # parser.add_argument('--write-env', action='store_true', help='Output script outputs as environment variable exports (cross-platform)')
-        parser.add_argument('--log-stdout', action='store_true', default=True, help='Enable logging to stdout (default: False)')
+        parser.add_argument('--log-stdout', action=argparse.BooleanOptionalAction, default=True,
+                            help='Log to stdout as well as to the run folder (default: on; --no-log-stdout turns it off).')
+        parser.add_argument('--json', action='store_true',
+                            help='Print the run\'s run-result.json to stdout when it ends, and nothing else: '
+                                 'every log line and anything else the run prints goes to stderr instead.')
+        parser.add_argument('--started-by',
+                            help='Who started the run, recorded as run-result.json\'s startedBy '
+                                 '(default: controller with --screen-plan-server-attached, else cli).')
         parser.add_argument('--high-compatibility', action=argparse.BooleanOptionalAction, default=None,
                             help='On a screen whose size differs from the one a template was cut on, search other '
                                  'template sizes and learn per device which work (on by default; '
@@ -539,6 +633,11 @@ def main():
                                  'Defaults to $SCREENPLAN_DATA_ROOT, then the per-user app data folder.')
 
         args = parser.parse_args()
+        if args.json:
+            # Only the result goes to stdout: file descriptor 1 becomes stderr
+            # for this process and the ones it starts, and the result is
+            # written to the real stdout at the end (print_run_result).
+            json_stdout = redirect_stdout_to_stderr()
         # Before any detect, and in the environment, so the detect pool's workers see it too.
         from ScriptEngine.helpers.image_matcher import ImageMatcher
         ImageMatcher.set_high_compatibility(args.high_compatibility)
@@ -591,6 +690,14 @@ def main():
             script_logger.log('SCRIPT MANAGER: ' + str(e), level='error')
             print(str(e), file=sys.stderr, flush=True)
             write_root_outputs(log_folder, {})
+            write_run_result_file(log_folder, {
+                'script_name': script_name, 'run_id': script_id, 'started_at': start_time,
+                'started_by': args.started_by or ('controller' if args.screen_plan_server_attached else 'cli'),
+                'input_error': e,
+                'script_commit': os.environ.get('SCREENPLAN_SCRIPT_COMMIT') or None,
+                'script_path': os.environ.get('SCREENPLAN_SCRIPT_FOLDER') or None,
+            })
+            print_run_result(json_stdout)
             sys.exit(1)
 
     script_logger.log('SCRIPT MANAGER: loading script {} and running with log level {}'.format(
@@ -607,6 +714,15 @@ def main():
         device_details=','.join(device_details) if device_details else None,
     )
 
+    try:
+        _run_from_main(args, script_name, script_id, script_timeout, start_time, start_time_str, constants,
+                       device_details, system_script, literal_inputs)
+    finally:
+        print_run_result(json_stdout)
+
+
+def _run_from_main(args, script_name, script_id, script_timeout, start_time, start_time_str, constants,
+                   device_details, system_script, literal_inputs):
     load_and_run(
         script_name,
         script_id,
@@ -621,7 +737,8 @@ def main():
         workspace=args.workspace,
         restart_device_on_crash=args.restart_device_on_crash,
         literal_inputs=literal_inputs,
-        approved_secrets=args.approved_secrets
+        approved_secrets=args.approved_secrets,
+        started_by=args.started_by,
         # write_env=args.write_env
     )
 

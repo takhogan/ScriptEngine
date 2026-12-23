@@ -1,10 +1,11 @@
 import datetime
+import sys
 import time
 
 from dateutil import tz
 
 from ScriptEngine.common.logging.script_logger import ScriptLogger
-from ScriptEngine.clients.screenplan_api import ScreenPlanAPI, ScreenPlanAPIRequest
+from ScriptEngine.clients.screenplan_api import ScreenPlanAPIRequest
 from ScriptEngine.common.enums import ScriptExecutionState
 from ScriptEngine.common.script_engine_utils import state_eval, is_script_cancelled
 script_logger = ScriptLogger()
@@ -41,7 +42,10 @@ class UserPromptHelper:
     """
 
     def __init__(self, api_client=None, clock=time.monotonic, sleep=time.sleep):
-        self.api_client = api_client if api_client is not None else ScreenPlanAPI()
+        if api_client is None:
+            from ScriptEngine.clients.screenplan_api import ScreenPlanAPI
+            api_client = ScreenPlanAPI()
+        self.api_client = api_client
         self.clock = clock
         self.sleep = sleep
 
@@ -209,6 +213,66 @@ class UserPromptHelper:
         summary = outcome if len(outcome) <= 60 else outcome[:57] + '...'
         script_logger.get_action_log().set_summary(summary)
         return status, state
+
+
+class TerminalPromptHelper(UserPromptHelper):
+    """Runs a userPromptAction with no controller (providers.py's local set).
+
+    Asks on the terminal when stdin is one: the message on stderr (stdout may
+    be carrying --json), then reads a line. An empty line takes the default
+    value, when there is one. With no terminal there is nobody to ask, so it
+    raises UserInputRequired and the run stops with NEEDS_USER (exit code 4)
+    instead of guessing an answer. The action's timeout does not apply on a
+    terminal: whoever started the run is there.
+    """
+
+    def __init__(self, interactive=None, read_line=None, write=None):
+        from ScriptEngine import providers
+        self.interactive = providers.stdin_is_interactive if interactive is None else interactive
+        self.read_line = read_line if read_line is not None else (lambda: sys.stdin.readline())
+        self.write = write if write is not None else (lambda text: (sys.stderr.write(text), sys.stderr.flush()))
+
+    def handle_action(self, action, state, script_name):
+        from ScriptEngine.common.run_stops import UserInputRequired
+        action_data = action['actionData']
+        prompt_type = action_data.get('promptType') or 'text'
+        output_var_name = (action_data.get('outputVarName') or '').strip()
+        default_expression = (action_data.get('defaultValue') or '').strip()
+        default_value = state_eval(default_expression, {}, state) if default_expression else None
+        message_expression = (action_data.get('promptMessage') or '').strip()
+        message = str(state_eval(message_expression, {}, state)) if message_expression else ''
+        log_lines = [
+            'prompt method: terminal',
+            'prompt type: {}'.format(prompt_type),
+            'message: {}'.format(message),
+        ]
+        action_name = '{}-{}'.format(action.get('actionName', 'userPromptAction'), action.get('actionGroup'))
+        if not self.interactive():
+            script_logger.log('user prompt: no terminal and no controller to ask: ' + message, level='error')
+            script_logger.get_action_log().add_post_file(
+                'text', 'user-prompt.txt', '\n'.join(log_lines + ['outcome: needs the user']))
+            script_logger.get_action_log().set_summary('needs the user: no terminal')
+            script_logger.get_action_log().set_status(ScriptExecutionState.NEEDS_USER.name)
+            raise UserInputRequired(message, prompt_type, action_name)
+
+        hint = {'yesno': ' [y/n]', 'okcancel': ' [ok/cancel]'}.get(prompt_type, '')
+        if default_value is not None:
+            hint += ' (default: {})'.format(default_value)
+        self.write('{} prompt ({}): {}{}\n> '.format(script_name, action_name, message, hint))
+        line = self.read_line()
+        if line == '':
+            # End of input: nobody will answer.
+            return self._answer_with_default(state, output_var_name, prompt_type, default_value, log_lines,
+                                             'end of input on the terminal')
+        answer = line.rstrip('\r\n')
+        if answer.strip() == '' and default_value is not None:
+            return self._answer_with_default(state, output_var_name, prompt_type, default_value, log_lines,
+                                             'empty answer')
+        if prompt_type == 'text':
+            return self._answer(state, output_var_name, prompt_type, {'accepted': True, 'value': answer}, log_lines)
+        normalized = answer.strip().lower()
+        accepted = normalized in AFFIRMATIVE_DEFAULTS
+        return self._answer(state, output_var_name, prompt_type, {'accepted': accepted}, log_lines)
 
 
 def _choice_label(prompt_type, accepted):
