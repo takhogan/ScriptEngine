@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """A hotkey keyboardAction on a PiKVM: each key down in order, then up in
 reverse. The PiKVM manager's hotkey took *keys while the interpreter passes
 the keys as one list, so pikvm_lib's keyDown got the list as a key and failed

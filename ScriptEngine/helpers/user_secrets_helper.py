@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 from ScriptEngine.common.logging.script_logger import ScriptLogger
 # Light: screenplan-client-local-interface is imported only when a ScreenPlanAPI is built.
 from ScriptEngine.clients.screenplan_api import ScreenPlanAPI

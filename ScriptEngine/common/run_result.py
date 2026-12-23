@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """run-result.json: one machine-readable answer for a run, beside outputs.json.
 
 Every run folder gets one, however the run ends, written whole or not at all

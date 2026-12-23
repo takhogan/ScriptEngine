@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """providers.py: the local provider set used with no controller (A3)."""
 import pytest
 

@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """`screenplan`: run a script folder, with no controller and no account.
 
     screenplan run ./MyScript --device phone0=adb:SERIAL --inputs inputs.json --json

@@ -1,6 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """ScreenPlanAPI sends its requests through screenplan-client-local-interface."""
 
-from screenplan_client_local_interface import LocalInterfaceError
+import pytest
+
+LocalInterfaceError = pytest.importorskip(
+    'screenplan_client_local_interface', reason='needs the [controller] extra').LocalInterfaceError
 
 import ScriptEngine.clients.screenplan_api as api
 from ScriptEngine.clients.screenplan_api import ScreenPlanAPI, ScreenPlanAPIRequest

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """ADBDeviceManager.get_device_name_to_emulator_name_mapping against a fake adb.
 
 The mapping is how an Android emulator (avd) that is already running is

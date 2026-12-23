@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """A parallel detect's worker returns its action without the screenshot and the
 template images (input_obj, actionData): the main process still holds the
 action it sent and rebuilds the full one from it. The result that crosses the

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """Unit tests for the read-only iOS device manager.
 
 Nothing here talks to a device. The pymobiledevice3 services are patched out at
@@ -9,6 +11,8 @@ from io import BytesIO
 
 import numpy as np
 import pytest
+
+pytest.importorskip('pymobiledevice3', reason='needs the [ios] extra')
 from PIL import Image
 
 from ScriptEngine.device_controller import DeviceController

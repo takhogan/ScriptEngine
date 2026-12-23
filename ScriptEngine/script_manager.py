@@ -1,19 +1,5 @@
-# ScriptEngine - Backend engine for ScreenPlan Scripts
-# Copyright (C) 2024  ScriptEngine Contributors
-#
-# This program is free software; you can redistribute it and/or modify
-# it under the terms of the GNU General Public License as published by
-# the Free Software Foundation; either version 3 of the License, or
-# (at your option) any later version.
-#
-# This program is distributed in the hope that it will be useful,
-# but WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-# GNU General Public License for more details.
-#
-# You should have received a copy of the GNU General Public License along
-# with this program; if not, write to the Free Software Foundation, Inc.,
-# 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 
 import time
 import functools
@@ -375,6 +361,11 @@ def _load_and_run(script_name, script_id, timeout, constants=None, start_time=No
                       'every slot: ' + all_slots_value if all_slots_value else '', level='info')
     run_record['device_bindings'] = dict(device_bindings)
     run_record['all_slots_value'] = all_slots_value
+    # A device whose driver is an extra that is not installed (ios:, pikvm:)
+    # fails here, before any action runs.
+    from ScriptEngine.common.device_errors import require_device_extra
+    for bound_device in device_bindings.values():
+        require_device_extra(bound_device)
     try:
         with open(os.path.join(run_folder, 'device_bindings.json'), 'w', encoding='utf-8') as bindings_file:
             json.dump({'bindings': device_bindings, 'allSlots': all_slots_value}, bindings_file)

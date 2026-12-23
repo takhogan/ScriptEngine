@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 from ScriptEngine.common.logging.script_logger import ScriptLogger,thread_local_storage
 from ScriptEngine.clients.screenplan_api import ScreenPlanAPI, ScreenPlanAPIRequest
 from ScriptEngine.common.types import is_screenplan_image_result

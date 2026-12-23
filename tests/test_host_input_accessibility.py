@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """Input on the Mac's own screen fails loudly when macOS denies the process
 Accessibility. macOS then drops every posted click and key without an error,
 so the engine used to log them as done. Now host_input asks AXIsProcessTrusted
@@ -15,6 +17,12 @@ import numpy as np
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+try:
+    import mss  # noqa: F401
+    import pyautogui  # noqa: F401
+except (Exception, SystemExit) as _error:  # no [desktop] extra, or no display
+    pytest.skip('needs the [desktop] extra and a display ({!r})'.format(_error), allow_module_level=True)
 
 from ScriptEngine import device_controller as dc
 from ScriptEngine.device_controller import DeviceController, process_input

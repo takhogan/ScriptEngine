@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 from ScriptEngine.common.enums import ScriptExecutionState
 import ScriptEngine.helpers.user_secrets_helper as user_secrets_helper_mod
 from ScriptEngine.providers import LocalSecretsProvider

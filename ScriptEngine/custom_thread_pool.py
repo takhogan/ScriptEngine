@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 import logging
 from concurrent.futures import ThreadPoolExecutor, ALL_COMPLETED, wait
 

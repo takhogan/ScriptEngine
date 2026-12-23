@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """score_detects (detect_scorer.py): a script's detects scored on saved images
 with the engine's own detection, each on its own, met the threshold or not."""
 import json

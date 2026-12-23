@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """Large numpy arrays in process-pool task arguments, sent through shared memory.
 
 ProcessPoolExecutor pickles every argument of every task into one pipe. A

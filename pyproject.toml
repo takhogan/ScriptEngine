@@ -1,0 +1,108 @@
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "screenplan"
+dynamic = ["version"]
+description = "Run ScreenPlan scripts headless: screen automation on phones (ADB), PiKVMs, simulated devices and this machine's screen, with JSON results."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "ScriptEngine Contributors" }]
+keywords = ["automation", "screen", "adb", "pikvm", "rpa", "computer-vision", "template-matching"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Software Development :: Testing",
+    "Topic :: System :: Hardware",
+]
+# The base install runs headless: sim:, file:, adb: devices, vision, the run
+# contract. Nothing here is GPL (see NOTICE); nothing here needs a display.
+dependencies = [
+    "numpy>=1.26",
+    "opencv-python-headless>=4.9",
+    "scipy>=1.11",
+    "scikit-image>=0.22",
+    "Pillow>=10",
+    "python-dateutil>=2.8.2",
+    "tzlocal>=5.0",
+    "configobj>=5.0",
+    "keyring>=24",
+    "watchdog>=3",
+    "psutil>=5.9",
+    "certifi>=2023.11.17",
+    "screenplan-contracts>=0.2,<0.3",
+]
+
+[project.optional-dependencies]
+# Input and screenshots on this machine's own screen.
+desktop = [
+    "PyAutoGUI>=0.9.54",
+    "mss>=9",
+    "pydirectinput-rgx; platform_system == 'Windows'",
+]
+# PiKVM devices. pikvm-lib is GPL-3.0 and the engine needs the fork pinned in
+# setup/venv_requirements.txt (the timeouts PyPI's 0.5.0 lacks). A direct URL
+# cannot be uploaded to PyPI: see docs/publishing.md before publishing.
+pikvm = [
+    "pikvm_lib @ https://github.com/takhogan/pikvm-lib/archive/e26217e6d825d60e45211bda701558f5b5aadf7b.zip",
+    "requests>=2.28",
+]
+# iOS devices (read-only today). pymobiledevice3 is GPL-3.0-or-later. 8.0
+# made usbmux.list_devices a coroutine and 9.0 removed the DVT proxy the
+# device manager uses. construct-typing 0.8 breaks the 7.x services at import.
+ios = ["pymobiledevice3>=4.20.12,<8", "construct-typing>=0.7,<0.8"]
+# imageToTextAction with EasyOCR.
+ocr = ["easyocr>=1.7", "torch>=2.1"]
+# imageToTextAction with Tesseract (Tesseract itself is installed separately).
+tesseract = ["tesserocr>=2.6"]
+# Runs under the ScreenPlan controller (--screen-plan-server-attached).
+controller = ["screenplan-client-local-interface>=0.3,<0.4"]
+# databaseCRUD actions on MongoDB.
+database = ["pymongo>=4.6"]
+test = ["pytest>=7"]
+
+[project.scripts]
+screenplan = "ScriptEngine.cli:entry_point"
+script-engine = "ScriptEngine.script_manager:main"
+script-log-preview = "ScriptEngine.script_log_preview_generator:main"
+screenplan-agent-tools = "ScriptEngine.agent_tools:main"
+
+[project.urls]
+Homepage = "https://screenplan.io"
+Source = "https://github.com/takhogan/ScriptEngine"
+
+[tool.setuptools.dynamic]
+version = { attr = "ScriptEngine.__version__" }
+
+# Several subpackages (common, managers, clients...) have no __init__.py, so
+# they are found as namespace packages.
+[tool.setuptools.packages.find]
+include = ["ScriptEngine", "ScriptEngine.*"]
+namespaces = true
+
+[tool.setuptools.package-data]
+"*" = ["*.js"]
+
+[tool.setuptools.exclude-package-data]
+"*" = ["*.pyc"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "display: needs a display and pyautogui (the [desktop] extra)",
+    "ios: needs pymobiledevice3 (the [ios] extra)",
+    "pikvm: needs pikvm-lib (the [pikvm] extra)",
+    "ocr: needs easyocr or tesserocr (the [ocr] or [tesseract] extra)",
+]
+filterwarnings = [
+    "ignore:jsonschema.RefResolver is deprecated:DeprecationWarning",
+]

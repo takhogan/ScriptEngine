@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """image_matcher raises instead of exiting the process (A2): a detect called as
 a library must not end its caller."""
 import numpy as np

@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """Providers: what a run gets from outside the engine, one interface each.
 
 Two provider sets exist:

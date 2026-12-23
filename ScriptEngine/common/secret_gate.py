@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """The run-time secret gate (agent-toolkits plan §7 item 3, §9).
 
 script_manager's --approved-secrets names the user secrets this run may read.

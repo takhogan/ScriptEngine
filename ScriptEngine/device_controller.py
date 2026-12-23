@@ -1,19 +1,5 @@
-# ScriptEngine - Backend engine for ScreenPlan Scripts
-# Copyright (C) 2024  ScriptEngine Contributors
-#
-# This program is free software; you can redistribute it and/or modify
-# it under the terms of the GNU General Public License as published by
-# the Free Software Foundation; either version 3 of the License, or
-# (at your option) any later version.
-#
-# This program is distributed in the hope that it will be useful,
-# but WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-# GNU General Public License for more details.
-#
-# You should have received a copy of the GNU General Public License along
-# with this program; if not, write to the Free Software Foundation, Inc.,
-# 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 
 import argparse
 import asyncio
@@ -36,7 +22,7 @@ from typing import Dict, List, NamedTuple, Optional
 from ScriptEngine.managers.device_manager import DeviceManager
 from ScriptEngine.managers.device_secrets_manager import DeviceSecretsManager
 from ScriptEngine.common.script_engine_utils import DummyFile
-from ScriptEngine.common.device_errors import DeviceUnavailableError
+from ScriptEngine.common.device_errors import DeviceUnavailableError, require_device_extra
 from ScriptEngine.common.screenshot_failures import ScreenshotFailureTracker, SCREENSHOT_FAILURE_LIMIT_SECONDS
 from ScriptEngine.common.logging.capture_log import CAPTURE_LOG, TAKEN_BY_ACTION
 
@@ -602,9 +588,11 @@ class DeviceController:
                 cancel_check=self.cancel_check
             )
         elif device_type == 'ios':
+            require_device_extra('ios')
             from ScriptEngine.managers.ios_device_manager import IOSDeviceManager
             manager = IOSDeviceManager(self.default_props.copy(), params, resolved.input_source)
         elif device_type == 'kvm':
+            require_device_extra('kvm')
             from ScriptEngine.managers.pikvm_device_manager import PiKVMDeviceManager
             password = self.secrets_manager.get_secret(params['passwordName'])
             manager = PiKVMDeviceManager(params['ip'], params['username'], password, resolved.input_source)
@@ -726,6 +714,7 @@ class DeviceController:
         # device key is still sent so the controller's per-device lock serializes
         # them, but it names no configured device and nothing here looks it up.
         if device_action in IOS_SETUP_ACTIONS:
+            require_device_extra('ios')
             from ScriptEngine.helpers.ios_setup_helper import run_setup_action
             return {
                 "data": run_setup_action(device_action, inputs[3] if len(inputs) > 3 else None)

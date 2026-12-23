@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """The engine's key names (common/keyboard_keys.py) are pyautogui's, without
 importing pyautogui to read a keyboard action (A2)."""
 import subprocess
