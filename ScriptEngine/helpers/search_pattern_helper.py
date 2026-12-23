@@ -67,10 +67,10 @@ class SearchPatternHelper:
             # need to figure out when you've hit the edge, set a threshold for change in image, don't do it with pure pixel values, use keypoint displacement or something, use stitching!
             #once you hit an edge need to go in another direction
             script_logger.log('search pattern not implemented ' + search_pattern, level='error')
-            exit(0)
+            raise NotImplementedError('search pattern not implemented: ' + search_pattern)
         else:
             script_logger.log('search pattern not implemented ' + search_pattern, level='error')
-            exit(0)
+            raise NotImplementedError('search pattern not implemented: ' + search_pattern)
 
 
         # patternAction["actionData"]["gridMode"]
@@ -93,7 +93,7 @@ class SearchPatternHelper:
             pass
         else:
             script_logger.log('search pattern not implemented ' + pattern_obj["pattern_type"], level='error')
-            exit(0)
+            raise NotImplementedError('search pattern not implemented: ' + pattern_obj["pattern_type"])
         # delays = truncnorm.rvs(mins, maxes, loc=mean, scale=stddev) if action["actionData"]["clickCount"] > 1 else [
             # truncnorm.rvs(mins, maxes, loc=mean, scale=stddev)]
         pass

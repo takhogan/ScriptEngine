@@ -37,7 +37,6 @@ import random
 import time
 import struct
 from ScriptEngine.common.script_engine_utils import is_null, safe_subprocess_run, state_eval, DummyFile
-import pyautogui 
 from .device_manager import DeviceManager
 from ..helpers.device_action_interpreter import DeviceActionInterpreter
 from ..helpers import host_input
@@ -60,7 +59,7 @@ class AdbCommandTimeoutError(Exception):
     """
 
 
-KEYBOARD_KEYS = set(pyautogui.KEYBOARD_KEYS)
+from ScriptEngine.common.keyboard_keys import KEYBOARD_KEYS
 KEY_TO_KEYCODE = {
     "a": "KEYCODE_A",
     "b": "KEYCODE_B",

@@ -32,8 +32,6 @@ import platform
 import sys
 import time
 
-import pyautogui
-
 IS_WINDOWS = platform.system() == 'Windows'
 IS_MAC = sys.platform == 'darwin'
 
@@ -100,10 +98,40 @@ def input_status():
         return {'input': 'denied', 'inputError': HOST_INPUT_DENIED_MESSAGE, 'inputErrorCode': HOST_INPUT_DENIED_CODE}
     return {'input': 'ok'}
 
-if IS_WINDOWS:
-    import pydirectinput as input_module  # type: ignore[import-not-found]
-else:
-    input_module = pyautogui
+def __getattr__(name):
+    """pyautogui and input_module, imported the first time they are asked for.
+
+    Only input on the host's own screen needs them, and on Linux importing
+    pyautogui needs a display: a run on a sim, a file, a phone over ADB or a
+    PiKVM never asks, so it runs headless. They need the [desktop] extra.
+    """
+    if name == 'pyautogui':
+        try:
+            import pyautogui as module
+        except ImportError as e:
+            raise ImportError(
+                "Input on this machine's own screen needs pyautogui: pip install 'screenplan[desktop]'") from e
+        except (KeyError, SystemExit) as e:
+            # On Linux pyautogui reads $DISPLAY (KeyError without one) and
+            # its mouseinfo exits when tkinter is missing.
+            raise RuntimeError(
+                "Input on this machine's own screen needs a display and tkinter (pyautogui could "
+                'not start: {!r}). Runs on sim:, file:, adb: and pikvm: devices need neither.'.format(e)) from None
+    elif name == 'input_module':
+        if IS_WINDOWS:
+            import pydirectinput as module  # type: ignore[import-not-found]
+        else:
+            module = __getattr__('pyautogui')
+    else:
+        raise AttributeError('module {!r} has no attribute {!r}'.format(__name__, name))
+    globals()[name] = module
+    return module
+
+
+def _loaded(name):
+    module = globals().get(name)
+    return module if module is not None else __getattr__(name)
+
 
 # What pyautogui slept after every press (pyautogui.PAUSE), kept so typing on
 # Windows goes at the speed it always has. pydirectinput's own pause is 0.01 s.
@@ -232,9 +260,9 @@ def press_key(key, module=None):
     """Press and release one key: a single character, or a key name such as
     'enter' or 'f5'. Answers whether it was sent. Never logs the key: a
     character may be part of a secret."""
-    module = input_module if module is None else module
-    if module is pyautogui:
-        pyautogui.press(key)
+    module = _loaded('input_module') if module is None else module
+    if getattr(module, '__name__', None) == 'pyautogui':
+        module.press(key)
         return True
     sent = _press_scancode_key(module, key)
     time.sleep(TYPED_KEY_PAUSE_S)
