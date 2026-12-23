@@ -39,7 +39,9 @@ it replaces, so the Python renderer reproduces the old images exactly:
     image    {"image": k, "at": [x, y], "src": [sx, sy, w, h]?}
              paste (no blending), clipped to the canvas; `src` limits the part
              of the image that is pasted
-    blur     {"kernel": n}  GaussianBlur(n x n, sigma 0, BORDER_REPLICATE) of the canvas
+    blur     {"kernel": n}  GaussianBlur(n x n, sigma 0) of the canvas with its edges
+             replicated: padded by n // 2, blurred, cropped, as the executor
+             blurs a capture
     group    {"opacity": a, "layers": [...]}
              draw the layers on a copy of the canvas, then
              canvas = addWeighted(copy, a, canvas, 1 - a)
@@ -182,7 +184,12 @@ def _draw_layers(canvas, layers, images):
             _paste(canvas, image, *layer['at'])
         elif op == 'blur':
             kernel = int(layer['kernel'])
-            canvas[:] = cv2.GaussianBlur(canvas, (kernel, kernel), 0, borderType=cv2.BORDER_REPLICATE)
+            # The executor's steps exactly (original_image_blurred). Blurring
+            # with BORDER_REPLICATE is the same in theory, but OpenCV on ARM
+            # (macOS) rounds it differently.
+            pad = kernel // 2
+            padded = cv2.copyMakeBorder(canvas, pad, pad, pad, pad, cv2.BORDER_REPLICATE)
+            canvas[:] = cv2.GaussianBlur(padded, (kernel, kernel), 0)[pad:pad + canvas.shape[0], pad:pad + canvas.shape[1]]
         elif op == 'group':
             overlay = canvas.copy()
             _draw_layers(overlay, layer['layers'], images)
