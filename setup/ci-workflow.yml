@@ -1,0 +1,146 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
+#
+# Phase 0 checks for the screenplan package (A8):
+#   - wheel: build the engine and contracts wheels, install them into a clean
+#     venv from the local wheels, and run the device-free tests against the
+#     installed package, on Linux, macOS and Windows;
+#   - sim: `screenplan run` on the sim device, checking run-result.json;
+#   - extras: the iOS and PiKVM tests with their (GPL-3.0) extras installed;
+#   - pyinstaller: the controller's script_engine.spec still analyses.
+# Nothing here publishes anything.
+#
+# Kept here because this needs moving to .github/workflows/ci.yml by someone
+# whose GitHub login may change workflows (git mv, commit, push).
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PYTHONUTF8: "1"
+
+jobs:
+  wheel:
+    name: wheel + tests (${{ matrix.os }}, py${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python: ["3.10", "3.12"]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: ScriptEngine
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Check out the contracts (same branch name if it exists, else main)
+        run: |
+          for repo in screenplan-contracts screenplan-contracts-py; do
+            git clone --depth 1 --branch "$GITHUB_REF_NAME" "https://github.com/takhogan/$repo.git" "$repo" \
+              || git clone --depth 1 "https://github.com/takhogan/$repo.git" "$repo"
+          done
+      - name: Build sdists and wheels
+        run: |
+          python -m pip install build twine
+          for project in screenplan-contracts screenplan-contracts-py ScriptEngine; do
+            python -m build --outdir dist "$project"
+          done
+          python -m twine check dist/*
+      - name: Install from the local wheels into a clean venv
+        run: |
+          python -m venv "$RUNNER_TEMP/venv"
+          if [ -x "$RUNNER_TEMP/venv/Scripts/python.exe" ]; then
+            echo "VENV_BIN=$RUNNER_TEMP/venv/Scripts" >> "$GITHUB_ENV"
+          else
+            echo "VENV_BIN=$RUNNER_TEMP/venv/bin" >> "$GITHUB_ENV"
+          fi
+          bin="$RUNNER_TEMP/venv/bin"; [ -d "$bin" ] || bin="$RUNNER_TEMP/venv/Scripts"
+          "$bin/python" -m pip install --find-links dist "screenplan[test]"
+      - name: Device-free tests against the installed package
+        run: |
+          # A copy without the source tree, so the tests import the wheel.
+          suite="$RUNNER_TEMP/suite"
+          mkdir -p "$suite"
+          cp -r ScriptEngine/tests ScriptEngine/examples ScriptEngine/setup ScriptEngine/pyproject.toml "$suite/"
+          cd "$suite"
+          "$VENV_BIN/python" -m pytest -q -rs -p no:cacheprovider
+      - name: screenplan run on the sim device
+        run: |
+          cd "$RUNNER_TEMP"
+          cp -r "$GITHUB_WORKSPACE/ScriptEngine/examples/Example" Example
+          "$VENV_BIN/screenplan" run ./Example --device phone0=sim:./Example/sim --json --data-root ./data > stdout.json
+          "$VENV_BIN/python" - <<'EOF'
+          import json, os
+          from screenplan_contracts import validate_run_result
+          printed = json.load(open('stdout.json'))
+          on_disk = json.load(open(os.path.join(printed['runFolder'], 'run-result.json')))
+          assert printed == on_disk, 'the printed result is not the run folder one'
+          validate_run_result(on_disk)
+          assert on_disk['status'] == 'passed' and on_disk['exitCode'] == 0, on_disk
+          print('run-result.json passed:', on_disk['runId'])
+          EOF
+
+  extras:
+    name: iOS and PiKVM extras (ubuntu, py3.12)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: ScriptEngine
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build the wheels and install with [ios,pikvm]
+        run: |
+          for repo in screenplan-contracts screenplan-contracts-py; do
+            git clone --depth 1 --branch "$GITHUB_REF_NAME" "https://github.com/takhogan/$repo.git" "$repo" \
+              || git clone --depth 1 "https://github.com/takhogan/$repo.git" "$repo"
+          done
+          python -m pip install build
+          for project in screenplan-contracts screenplan-contracts-py ScriptEngine; do
+            python -m build --wheel --outdir dist "$project"
+          done
+          python -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/python" -m pip install --find-links dist "screenplan[test,ios,pikvm]"
+      - name: iOS and PiKVM tests (fakes, no hardware)
+        run: |
+          suite="$RUNNER_TEMP/suite"
+          mkdir -p "$suite"
+          cp -r ScriptEngine/tests ScriptEngine/setup ScriptEngine/pyproject.toml "$suite/"
+          cd "$suite"
+          "$RUNNER_TEMP/venv/bin/python" -m pytest -q -rs -p no:cacheprovider \
+            tests/test_ios_device_manager.py tests/test_ios_setup_helper.py tests/test_ios_tunnel_server.py \
+            tests/test_pikvm_capture_hang.py tests/test_pikvm_hotkey.py tests/test_pikvm_text_check.py \
+            tests/test_keyboard_key_log.py tests/script_actions/test_pikvm_no_video.py \
+            tests/script_actions/test_screenshot_failures.py tests/test_live_input.py
+
+  pyinstaller:
+    name: script_engine.spec analyses (ubuntu, py3.12)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install the controller build venv
+        run: |
+          sudo apt-get update && sudo apt-get install -y tesseract-ocr libtesseract-dev libleptonica-dev pkg-config
+          python -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -r setup/venv_requirements.txt
+      - name: PyInstaller build from the spec
+        run: python -m PyInstaller --noconfirm --distpath "$RUNNER_TEMP/dist" --workpath "$RUNNER_TEMP/build" script_engine.spec
