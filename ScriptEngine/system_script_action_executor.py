@@ -867,9 +867,16 @@ class SystemScriptActionExecutor:
                 from pymongo import MongoClient 
                 with open(SERVICE_CREDENTIALS_FILE_PATH, 'r') as service_credentials_file:
                     mongo_credentials = json.load(service_credentials_file)["mongoDB"]
-                connection_string = "mongodb+srv://{}:{}@scriptenginecluster.44rpgo2.mongodb.net/?retryWrites=true&w=majority".format(
+                # The cluster's host comes from the credentials file ("host") or
+                # SCREENPLAN_MONGODB_HOST, never from the code.
+                mongo_host = mongo_credentials.get("host") or os.environ.get("SCREENPLAN_MONGODB_HOST")
+                if not mongo_host:
+                    raise ValueError('databaseCRUD: set "host" under "mongoDB" in the service '
+                                     'credentials file, or SCREENPLAN_MONGODB_HOST')
+                connection_string = "mongodb+srv://{}:{}@{}/?retryWrites=true&w=majority".format(
                     mongo_credentials["username"],
-                    mongo_credentials["password"]
+                    mongo_credentials["password"],
+                    mongo_host,
                 )
                 client = MongoClient(connection_string)
                 script_logger.log(client, level='debug')
