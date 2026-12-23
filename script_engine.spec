@@ -132,6 +132,17 @@ overlay_renderer_data = (
     'ScriptEngine/common/logging',
 )
 
+# EasyOCR's models, downloaded to ~/.EasyOCR the first time EasyOCR runs. A
+# build host where it never ran (a CI runner) has no folder: build without them
+# and say so, rather than fail.
+easyocr_model_folder = os.path.join(os.path.expanduser("~"), ".EasyOCR")
+if os.path.isdir(easyocr_model_folder):
+    easyocr_model_datas = [(easyocr_model_folder, ".EasyOCR")]
+else:
+    easyocr_model_datas = []
+    print("script_engine.spec: WARNING: no EasyOCR models at " + easyocr_model_folder
+          + "; the bundle is built without them")
+
 # Analyses for all executables
 device_secrets_manager_a = Analysis(
     ['ScriptEngine/managers/device_secrets_manager.py'],
@@ -154,7 +165,7 @@ log_preview_a = Analysis(
     pathex=[],
     binaries=[],
     datas=[
-        (os.path.join(os.path.expanduser("~"), ".EasyOCR"), ".EasyOCR"),
+        *easyocr_model_datas,
         (torch_lib_path, "torch/lib"),
         (torch_path, "torch"),
     ],
