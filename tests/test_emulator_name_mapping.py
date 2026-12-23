@@ -32,27 +32,41 @@ def logger_writes_somewhere(tmp_path_factory):
     return logger
 
 
+FAKE_ADB = r"""
+import sys
+
+args = sys.argv[1:]
+out = sys.stdout.buffer
+if args[:1] == ['devices']:
+    # adb on Windows ends its lines with CRLF.
+    out.write(b'List of devices attached\r\nemulator-5554\tdevice\r\n'
+              b'emulator-5556\tdevice\r\n10.0.0.20:5555\tdevice\r\n\r\n')
+    sys.exit(0)
+if args[2:5] == ['emu', 'avd', 'name']:
+    if NAME_EXIT:
+        sys.stderr.write('error: no emulator\n')
+        sys.exit(NAME_EXIT)
+    # The emulator console answers with CRLF, then OK.
+    names = {'emulator-5554': b'Small_Phone_API_34', 'emulator-5556': b'Pixel_7_API_35'}
+    out.write(names.get(args[1], b'') + b'\r\nOK\r\n')
+    sys.exit(0)
+sys.exit(1)
+"""
+
+
 def fake_adb(tmp_path, name_exit=0):
     """An adb that lists two emulators and a network device, and names the
-    emulators as the emulator console does (CRLF, then OK)."""
-    adb = tmp_path / 'adb'
-    adb.write_text(
-        '#!/bin/sh\n'
-        'if [ "$1" = devices ]; then\n'
-        '  printf "List of devices attached\\nemulator-5554\\tdevice\\nemulator-5556\\tdevice\\n10.0.0.20:5555\\tdevice\\n\\n"\n'
-        '  exit 0\n'
-        'fi\n'
-        f'if [ "$3 $4 $5" = "emu avd name" ]; then\n'
-        f'  [ {name_exit} -ne 0 ] && {{ echo "error: no emulator" >&2; exit {name_exit}; }}\n'
-        '  case "$2" in\n'
-        '    emulator-5554) printf "Small_Phone_API_34\\r\\nOK\\r\\n" ;;\n'
-        '    emulator-5556) printf "Pixel_7_API_35\\r\\nOK\\r\\n" ;;\n'
-        '  esac\n'
-        '  exit 0\n'
-        'fi\n'
-        'exit 1\n'
-    )
-    adb.chmod(adb.stat().st_mode | stat.S_IXUSR)
+    emulators as the emulator console does. A Python script, started by a
+    .cmd on Windows and a shell script elsewhere, so it runs on both."""
+    script = tmp_path / 'fake_adb.py'
+    script.write_text(FAKE_ADB.replace('NAME_EXIT', str(name_exit)))
+    if sys.platform == 'win32':
+        adb = tmp_path / 'adb.cmd'
+        adb.write_text('@"{}" "{}" %*\r\n'.format(sys.executable, script))
+    else:
+        adb = tmp_path / 'adb'
+        adb.write_text('#!/bin/sh\nexec "{}" "{}" "$@"\n'.format(sys.executable, script))
+        adb.chmod(adb.stat().st_mode | stat.S_IXUSR)
     return str(adb)
 
 
