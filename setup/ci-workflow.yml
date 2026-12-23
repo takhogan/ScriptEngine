@@ -111,8 +111,10 @@ jobs:
             git clone --depth 1 --branch "$GITHUB_REF_NAME" "https://github.com/takhogan/$repo.git" "$repo" \
               || git clone --depth 1 "https://github.com/takhogan/$repo.git" "$repo"
           done
+          # screenplan-pikvm-lib (the fork, renamed) until it is on PyPI.
+          git clone --depth 1 --branch claude/screenplan-pikvm-lib https://github.com/takhogan/pikvm-lib.git pikvm-lib
           python -m pip install build
-          for project in screenplan-contracts screenplan-contracts-py ScriptEngine; do
+          for project in screenplan-contracts screenplan-contracts-py pikvm-lib ScriptEngine; do
             python -m build --wheel --outdir dist "$project"
           done
           python -m venv "$RUNNER_TEMP/venv"
