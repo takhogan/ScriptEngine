@@ -213,7 +213,8 @@ class ResolvedDevice(NamedTuple):
 
 def load_file_input(device_value):
     """The input-source params of a file:<path> value: one still image, as a file: run has always read it."""
-    file_path = ''.join(device_value.split(':')[1:])
+    # Everything after the scheme: a Windows path keeps its drive's colon.
+    file_path = device_value.split(':', 1)[1]
     file_type = os.path.splitext(file_path)[1]
     script_logger.log('DEVICE CONTROLLER: loading input source', file_path, 'file exists', os.path.exists(file_path), level='info')
     from ScriptEngine.common.script_engine_utils import imageFileExtensions

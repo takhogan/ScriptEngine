@@ -112,9 +112,22 @@ class LocalSecretsProvider:
 
 def stdin_is_interactive():
     try:
-        return sys.stdin is not None and sys.stdin.isatty()
+        if sys.stdin is None or not sys.stdin.isatty():
+            return False
     except (AttributeError, ValueError):
         return False
+    if sys.platform == 'win32':
+        # isatty() is also True for NUL, a character device with no console
+        # behind it (a scheduled task, CI, stdin=DEVNULL): ask for a console.
+        try:
+            import ctypes
+            import msvcrt
+            handle = msvcrt.get_osfhandle(sys.stdin.fileno())
+            mode = ctypes.c_uint32()
+            return bool(ctypes.windll.kernel32.GetConsoleMode(handle, ctypes.byref(mode)))
+        except Exception:
+            return False
+    return True
 
 
 def secrets_provider(screen_plan_server_attached):
