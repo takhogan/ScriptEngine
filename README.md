@@ -2,6 +2,11 @@
 
 ScriptEngine is a powerful automation framework and backend engine for ScreenPlan Scripts (https://screenplan.io). It provides cross-platform device automation capabilities with support for desktop computers, Android devices and PiKVM systems.
 
+> **Scripts are code.** Running a script runs its Python: its expressions,
+> conditions and `shellScript` actions run with your access to the machine,
+> whether you start it with `screenplan run`, `screenplan.run()`, the pytest
+> plugin or the GitHub Action. Run only scripts you trust.
+
 ## Features
 
 ### 🎯 Multi-Platform Device Support
@@ -103,7 +108,12 @@ device. Options:
 - `--json`: print `run-result.json` to stdout; every log line goes to stderr.
 - `--timeout SECONDS` (default 1800), `--log-level`, `--data-root DIR` (where
   run folders go, under `logs/`; default `$SCREENPLAN_DATA_ROOT`, then the
-  per-user app data folder), `--approved-secrets NAME...`.
+  per-user app data folder), `--approved-secrets NAME...`, `--started-by WHO`
+  (run-result.json's `startedBy`).
+
+An `adb:SERIAL` that `host_devices_config.json` does not hold is used as it
+is when `adb devices` lists it as ready, so a phone on this machine's USB
+needs no controller and no config file.
 
 A `scriptReference` finds a script among the folder's siblings first, then in
 the library (`{data root}/scripts/scriptLibrary/{workspace}/`), so a repository
@@ -115,16 +125,59 @@ scripts you trust.
 
 #### Secrets and prompts without a controller
 
-- A `getSecret` reads the OS keychain (keyring service `screenplan`, the
-  secret's name as the user name), then the environment variable
-  `SCREENPLAN_SECRET_<NAME>`: the name upper-cased, every character that is not
-  a letter or digit turned into `_` (`api-key` → `SCREENPLAN_SECRET_API_KEY`).
+- A `getSecret` looks in three places, in order:
+  1. the OS keychain (macOS Keychain, Windows Credential Manager, the Secret
+     Service on Linux), in this installation's namespace (below);
+  2. the environment variable `SCREENPLAN_SECRET_<NAME>`: the name upper-cased,
+     every character that is not a letter or digit turned into `_` (`api-key` →
+     `SCREENPLAN_SECRET_API_KEY`);
+  3. a file named after the secret in `SCREENPLAN_SECRETS_DIR` (else systemd's
+     `$CREDENTIALS_DIRECTORY`): Docker secrets (`/run/secrets`), a Kubernetes
+     secret mount, systemd `LoadCredentialEncrypted=`. One trailing newline is
+     dropped.
+
   `updateSecret` writes the keychain.
 - A `userPromptAction` asks on the terminal when stdin is one. Otherwise the
   run stops with status `needs_user` (exit code 4) and `needs_user.json` in the
   run folder, instead of guessing an answer.
 - Under the controller (`--screen-plan-server-attached`) both go to the
   controller, as before. Messages and calendar actions need the controller.
+
+#### `screenplan secrets`
+
+```bash
+screenplan secrets set api-key            # asks for the value without echo
+printf '%s' "$TOKEN" | screenplan secrets set api-key   # or reads it from stdin
+screenplan secrets list                   # names and when each last changed; never values
+screenplan secrets list --all --json      # every screenplan namespace on this machine
+screenplan secrets delete api-key
+screenplan secrets export --to-controller # copy this venv's secrets into a controller's
+screenplan secrets namespace              # which namespace, and why
+```
+
+Each secret is one keychain item: service the namespace, account the secret's
+name. The list is read from the keychain itself (there is no index file):
+`SecItemCopyMatching` on macOS, `CredEnumerate` with a `screenplan*` filter on
+Windows (items named `{namespace}/{name}`), the Secret Service's
+`SearchItems` on Linux (attributes `application=screenplan`, `service`,
+`username`).
+
+The namespace:
+
+| | Namespace |
+|---|---|
+| a pip installation | `screenplan:venv:<id>`, the id a hash of the venv's path; the path is in each item's comment |
+| `SCREENPLAN_SECRETS_PROFILE=<name>` | `screenplan:profile:<name>`: venvs that share secrets on purpose |
+| `SCREENPLAN_SECRETS_NAMESPACE=<ns>` | `<ns>` as given: what a controller passes to its runs (`screenplan`, or `screenplan:<installation id>`) |
+| the controller's bundled engine | `screenplan` |
+
+With no keychain (a container, a headless Linux host with no Secret Service)
+`set` refuses and says why: ScreenPlan keeps no secrets file of its own; give
+runs their secrets as `SCREENPLAN_SECRET_<NAME>` or files in
+`SCREENPLAN_SECRETS_DIR`. `SCREENPLAN_KEYCHAIN=none` turns the keychain off for
+a process (CI). On macOS, a secret copied between namespaces by
+`export --to-controller` is read once by the copying program, which macOS may
+ask to allow.
 
 #### `run-result.json` and exit codes
 
@@ -162,6 +215,67 @@ ends. Its schema is `run-result.schema.json` in screenplan-contracts:
 its own exit codes: 0 when the run ends, whatever the script's status (the
 controller reads the status from the run's root action log), 1 on an error, 3
 for `NEEDS_APPROVAL` and 4 for `NEEDS_USER`.
+
+### From Python: `screenplan.run` and `screenplan.devices`
+
+```python
+import screenplan
+
+result = screenplan.run("./scripts/Login", devices={"phone0": "adb:SERIAL"}, inputs={"user": "a"})
+if not result.passed:
+    print(result.error.code, result.failing_action, result.failing_screenshot, result.run_folder)
+print(result.outputs)            # {name: value}
+result.raise_for_status()        # ScriptRunFailed unless it passed
+
+phone = screenplan.devices.connect("adb:SERIAL")
+image = phone.screenshot()       # numpy, H x W x 3, BGR
+phone.click(540, 1200)
+phone.drag(540, 1500, 540, 500)
+phone.key("enter")
+phone.type_text("hello")
+phone.scroll(0, 400)
+phone.close()
+```
+
+- `screenplan.run(path, devices=, inputs=, *, timeout=, data_root=, approved_secrets=, ...)`
+  runs `screenplan run` in a child Python and answers a typed `RunResult`
+  (run-result.json). A run that fails is a result, not an exception; a run
+  that cannot start (no script folder, a bad binding) raises
+  `ScreenplanError`. The child process keeps the engine's process-wide state
+  (its data root, logger, worker pools) out of yours.
+- `screenplan.devices.connect(uri)` answers a `Device`: `screenshot()`,
+  `click(x, y)`, `drag(x1, y1, x2, y2, duration_ms=None)`, `key(name)`
+  (`"ctrl+a"` for a chord where the device has a keyboard), `type_text(text)`,
+  `scroll(dx, dy, x=None, y=None)`, `size`, `close()`, the same calls on every
+  kind of device (`adb:`, `pikvm:`, `host`, `ios:` read-only, `sim:`, `file:`).
+  The package is typed (`py.typed`).
+
+`ScriptEngine` stays the internal module (the controller and the PyInstaller
+build use it); `screenplan` is the public face.
+
+### In pytest: `pytest-screenplan`
+
+[`pytest-screenplan/`](pytest-screenplan/README.md), a package of its own:
+
+```python
+def test_login(run_script, screenplan_device):
+    result = run_script("scripts/Login", inputs={"user": "a"})
+    assert result.passed, result.summary()
+```
+
+```bash
+pytest --screenplan-device phone0=adb:SERIAL
+```
+
+A failing test gets the failing action, its screenshot and the run folder in
+its report, its JUnit properties and attachments.
+
+### In GitHub Actions
+
+[`actions/run`](actions/run/README.md): `uses: takhogan/ScriptEngine/actions/run@<ref>`
+on a self-hosted runner with the device attached. It installs the package,
+runs the script, uploads `run-result.json` and the zipped run, and fails the
+job on a failed run.
 
 ### The engine's own command line
 
@@ -302,6 +416,13 @@ its rows, a list of dicts, in `outputVarName`; a write stores
   }
 }
 ```
+
+### databaseCRUD (MongoDB)
+
+The `databaseCRUD` action (the `[database]` extra) reads its MongoDB user,
+password and cluster host from the `mongoDB` entry of the data root's
+`assets/service_credentials.json` (`username`, `password`, `host`); the host
+may come from `SCREENPLAN_MONGODB_HOST` instead. No host is built in.
 
 ### Device slots
 
