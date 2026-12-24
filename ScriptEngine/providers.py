@@ -11,10 +11,13 @@ Two provider sets exist:
 * the local set, for every other run (``screenplan run``, a bare
   ``script-engine``): no controller and no account.
 
-  - Secrets: the OS keychain through ``keyring`` (service ``screenplan``),
-    then the environment variable ``SCREENPLAN_SECRET_<NAME>``, where
+  - Secrets: secrets_store.py. The OS keychain in this installation's
+    namespace (``screenplan:venv:<id>`` for a pip installation,
+    ``$SCREENPLAN_SECRETS_PROFILE`` or ``$SCREENPLAN_SECRETS_NAMESPACE`` when
+    set), then the environment variable ``SCREENPLAN_SECRET_<NAME>``, where
     <NAME> is the secret's name upper-cased with every character that is not
-    a letter or a digit turned into ``_`` (``api-key`` → SCREENPLAN_SECRET_API_KEY).
+    a letter or a digit turned into ``_`` (``api-key`` → SCREENPLAN_SECRET_API_KEY),
+    then a file named after the secret in ``$SCREENPLAN_SECRETS_DIR``.
   - Prompts: asked on the terminal when stdin is one; otherwise the run stops
     with NEEDS_USER (common/run_stops.py), exit code 4.
 
@@ -22,19 +25,14 @@ Messages, calendar actions and cancellation keep their controller-only
 behaviour for now (A3's later items).
 """
 import os
-import re
 import sys
 
-SECRET_ENV_PREFIX = 'SCREENPLAN_SECRET_'
-KEYRING_SERVICE = 'screenplan'
+from ScriptEngine.secrets_store import (  # noqa: E402  (re-exported: the names Phase 0 callers import)
+    SECRET_ENV_PREFIX, KeychainError, KeychainUnavailable, SecretsStore, secret_env_name)
 
 
 class SecretUnavailable(Exception):
     """A secret the provider could not read or write."""
-
-
-def secret_env_name(name):
-    return SECRET_ENV_PREFIX + re.sub(r'[^A-Za-z0-9]', '_', str(name)).upper()
 
 
 class ControllerSecretsProvider:
@@ -65,48 +63,33 @@ class ControllerSecretsProvider:
 
 
 class LocalSecretsProvider:
-    """Secrets with no controller: keyring first, then SCREENPLAN_SECRET_<NAME>."""
+    """Secrets with no controller: the keychain (this installation's
+    namespace), then SCREENPLAN_SECRET_<NAME>, then $SCREENPLAN_SECRETS_DIR."""
 
     name = 'local'
 
-    def __init__(self, environ=None, keyring_module=None):
+    def __init__(self, environ=None, store=None):
         self.environ = os.environ if environ is None else environ
-        self._keyring = keyring_module
+        self._store = store
 
-    def _keyring_module(self):
-        if self._keyring is None:
-            try:
-                import keyring
-            except ImportError:
-                return None
-            self._keyring = keyring
-        return self._keyring
+    @property
+    def store(self):
+        if self._store is None:
+            self._store = SecretsStore(environ=self.environ)
+        return self._store
 
     def get_secret(self, secret_name):
-        keyring = self._keyring_module()
-        if keyring is not None:
-            try:
-                value = keyring.get_password(KEYRING_SERVICE, secret_name)
-            except Exception:
-                # No usable backend (a headless Linux box, a CI runner): fall
-                # through to the environment.
-                value = None
-            if value is not None:
-                return value
-        env_name = secret_env_name(secret_name)
-        if env_name in self.environ:
-            return self.environ[env_name]
-        raise SecretUnavailable(
-            'secret {} is in neither the keychain (keyring service {!r}) nor ${}'.format(
-                secret_name, KEYRING_SERVICE, env_name))
+        value, where = self.store.lookup(secret_name)
+        if value is not None:
+            return value
+        raise SecretUnavailable('secret {} was not found: {}'.format(secret_name, '; '.join(where)))
 
     def update_secret(self, secret_name, value):
-        keyring = self._keyring_module()
-        if keyring is None:
-            raise SecretUnavailable('updating secret {} needs keyring'.format(secret_name))
         try:
-            keyring.set_password(KEYRING_SERVICE, secret_name, value)
-        except Exception as e:
+            self.store.set(secret_name, value)
+        except KeychainUnavailable as e:
+            raise SecretUnavailable('updating secret {} needs a keychain: {}'.format(secret_name, e)) from e
+        except (KeychainError, ValueError, TypeError) as e:
             raise SecretUnavailable('could not store secret {} in the keychain: {}'.format(secret_name, e)) from e
 
 

@@ -140,8 +140,8 @@ def test_a_secret_comes_from_the_environment(tmp_path, monkeypatch):
     write_script(tmp_path / 'Secretive', [get, assignment(2, 'key_length', 'len(key.get_value())')],
                  outputs=['key_length'])
     monkeypatch.setenv('SCREENPLAN_SECRET_API_KEY', 'abcdef')
-    # No keychain in a test: keyring's null backend answers nothing.
-    monkeypatch.setenv('PYTHON_KEYRING_BACKEND', 'keyring.backends.null.Keyring')
+    # No keychain in a test: the lookup goes on to the environment.
+    monkeypatch.setenv('SCREENPLAN_KEYCHAIN', 'none')
     result = result_of(run_cli(tmp_path, tmp_path / 'Secretive'))
     assert result['status'] == 'passed', result
     assert result['outputs']['key_length'] == {'type': 'json', 'value': 6}
