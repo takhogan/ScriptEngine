@@ -40,6 +40,8 @@ dependencies = [
     "psutil>=5.9",
     "certifi>=2023.11.17",
     "screenplan-contracts>=0.2,<0.3",
+    # Listing the Secret Service (secrets_store.py); keyring brings it too.
+    "SecretStorage>=3.3; sys_platform == 'linux'",
 ]
 
 [project.optional-dependencies]
@@ -86,11 +88,12 @@ version = { attr = "ScriptEngine.__version__" }
 # Several subpackages (common, managers, clients...) have no __init__.py, so
 # they are found as namespace packages.
 [tool.setuptools.packages.find]
-include = ["ScriptEngine", "ScriptEngine.*"]
+include = ["ScriptEngine", "ScriptEngine.*", "screenplan", "screenplan.*"]
 namespaces = true
 
 [tool.setuptools.package-data]
 "*" = ["*.js"]
+screenplan = ["py.typed"]
 
 [tool.setuptools.exclude-package-data]
 "*" = ["*.pyc"]

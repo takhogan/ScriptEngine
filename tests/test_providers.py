@@ -10,20 +10,22 @@ import ScriptEngine.helpers.user_prompt_helper as user_prompt_helper_mod
 from ScriptEngine.helpers.user_prompt_helper import TerminalPromptHelper, UserPromptHelper
 
 
-class FakeKeyring:
-    def __init__(self, stored=None, broken=False):
-        self.stored = dict(stored or {})
-        self.broken = broken
+from ScriptEngine.secrets_store import MemoryKeychain, Namespace, NoKeychain, SecretsStore
 
-    def get_password(self, service, name):
-        if self.broken:
-            raise RuntimeError('no backend')
-        return self.stored.get((service, name))
+NAMESPACE = Namespace('screenplan:venv:0000000000000000', '/venvs/a', 'venv')
 
-    def set_password(self, service, name, value):
-        if self.broken:
-            raise RuntimeError('no backend')
-        self.stored[(service, name)] = value
+
+class BrokenKeychain(MemoryKeychain):
+    def get(self, namespace, name):
+        raise RuntimeError('no backend')
+
+    set = get
+
+
+def local(environ=None, keychain=None):
+    keychain = MemoryKeychain() if keychain is None else keychain
+    environ = {} if environ is None else environ
+    return providers.LocalSecretsProvider(environ, SecretsStore(NAMESPACE, keychain, environ)), keychain
 
 
 class FakeActionLog:
@@ -49,30 +51,32 @@ def test_secret_env_names():
     assert providers.secret_env_name('Mail.Password 2') == 'SCREENPLAN_SECRET_MAIL_PASSWORD_2'
 
 
-def test_keyring_comes_before_the_environment():
-    provider = providers.LocalSecretsProvider(
-        environ={'SCREENPLAN_SECRET_TOKEN': 'from-env'},
-        keyring_module=FakeKeyring({('screenplan', 'token'): 'from-keyring'}))
-    assert provider.get_secret('token') == 'from-keyring'
+def test_the_keychain_comes_before_the_environment():
+    keychain = MemoryKeychain()
+    keychain.set(NAMESPACE.name, 'token', 'from-keychain')
+    provider, _ = local({'SCREENPLAN_SECRET_TOKEN': 'from-env'}, keychain)
+    assert provider.get_secret('token') == 'from-keychain'
 
 
-def test_the_environment_answers_when_keyring_has_nothing_or_breaks():
+def test_the_environment_answers_when_the_keychain_has_nothing_or_breaks():
     environ = {'SCREENPLAN_SECRET_TOKEN': 'from-env'}
-    assert providers.LocalSecretsProvider(environ, FakeKeyring()).get_secret('token') == 'from-env'
-    assert providers.LocalSecretsProvider(environ, FakeKeyring(broken=True)).get_secret('token') == 'from-env'
+    assert local(environ)[0].get_secret('token') == 'from-env'
+    assert local(environ, BrokenKeychain())[0].get_secret('token') == 'from-env'
+    assert local(environ, NoKeychain('none here'))[0].get_secret('token') == 'from-env'
 
 
-def test_a_missing_secret_is_unavailable():
-    with pytest.raises(providers.SecretUnavailable):
-        providers.LocalSecretsProvider({}, FakeKeyring()).get_secret('token')
+def test_a_missing_secret_is_unavailable_and_says_where_it_looked():
+    with pytest.raises(providers.SecretUnavailable, match='SCREENPLAN_SECRET_TOKEN'):
+        local()[0].get_secret('token')
 
 
-def test_update_writes_the_keychain():
-    keyring = FakeKeyring()
-    providers.LocalSecretsProvider({}, keyring).update_secret('token', 'v')
-    assert keyring.stored == {('screenplan', 'token'): 'v'}
-    with pytest.raises(providers.SecretUnavailable):
-        providers.LocalSecretsProvider({}, FakeKeyring(broken=True)).update_secret('token', 'v')
+def test_update_writes_the_keychain_with_the_venv_in_the_comment():
+    provider, keychain = local()
+    provider.update_secret('token', 'v')
+    assert keychain.items[(NAMESPACE.name, 'token')]['value'] == 'v'
+    assert keychain.items[(NAMESPACE.name, 'token')]['comment'] == '/venvs/a'
+    with pytest.raises(providers.SecretUnavailable, match='needs a keychain'):
+        local(keychain=NoKeychain('a container'))[0].update_secret('token', 'v')
 
 
 def test_the_controller_set_is_selected_by_attached_mode():
