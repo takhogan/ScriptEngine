@@ -1,0 +1,82 @@
+[
+ {
+  "actions": [
+   {
+    "actionName": "logAction",
+    "actionGroup": 1,
+    "actionLabel": null,
+    "rowIndex": 0,
+    "actionIndex": 0,
+    "childGroups": [
+     {
+      "srcGroup": 1,
+      "destGroup": 2,
+      "destRowIndex": 1,
+      "destActionIndex": 0,
+      "type": "firstMatch"
+     }
+    ],
+    "parentGroups": [],
+    "actionData": {
+     "targetSystem": "phone0",
+     "logType": "logImage",
+     "postActionDelay": ""
+    }
+   }
+  ],
+  "actionRowIndex": 0,
+  "rowID": 0
+ },
+ {
+  "actions": [
+   {
+    "actionName": "keyboardAction",
+    "actionGroup": 2,
+    "actionLabel": null,
+    "rowIndex": 1,
+    "actionIndex": 0,
+    "childGroups": [
+     {
+      "srcGroup": 2,
+      "destGroup": 3,
+      "destRowIndex": 2,
+      "destActionIndex": 0,
+      "type": "firstMatch"
+     }
+    ],
+    "parentGroups": [],
+    "actionData": {
+     "targetSystem": "phone0",
+     "keyboardActionType": "keyPress",
+     "keyboardExpression": "{home}",
+     "postActionDelay": ""
+    }
+   }
+  ],
+  "actionRowIndex": 1,
+  "rowID": 1
+ },
+ {
+  "actions": [
+   {
+    "actionName": "variableAssignment",
+    "actionGroup": 3,
+    "actionLabel": null,
+    "rowIndex": 2,
+    "actionIndex": 0,
+    "childGroups": [],
+    "parentGroups": [],
+    "actionData": {
+     "targetSystem": "none",
+     "outputVarName": "checked",
+     "inputExpression": "True",
+     "inputParser": "eval",
+     "setIfNull": false,
+     "postActionDelay": ""
+    }
+   }
+  ],
+  "actionRowIndex": 2,
+  "rowID": 2
+ }
+]
