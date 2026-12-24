@@ -30,6 +30,9 @@ permissions:
 
 env:
   PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  # The contracts branch a branch here builds against when the contracts
+  # repositories have no branch of its name (main until Phase 0 merges).
+  CONTRACTS_FALLBACK_REF: claude/phase0-screenplan-package
   PYTHONUTF8: "1"
 
 jobs:
@@ -51,10 +54,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - name: Check out the contracts (same branch name if it exists, else main)
+      - name: Check out the contracts (same branch name if it exists, else the fallback, else main)
         run: |
           for repo in screenplan-contracts screenplan-contracts-py; do
             git clone --depth 1 --branch "$GITHUB_REF_NAME" "https://github.com/takhogan/$repo.git" "$repo" \
+              || git clone --depth 1 --branch "$CONTRACTS_FALLBACK_REF" "https://github.com/takhogan/$repo.git" "$repo" \
               || git clone --depth 1 "https://github.com/takhogan/$repo.git" "$repo"
           done
       - name: Build sdists and wheels
@@ -118,6 +122,7 @@ jobs:
         run: |
           for repo in screenplan-contracts screenplan-contracts-py; do
             git clone --depth 1 --branch "$GITHUB_REF_NAME" "https://github.com/takhogan/$repo.git" "$repo" \
+              || git clone --depth 1 --branch "$CONTRACTS_FALLBACK_REF" "https://github.com/takhogan/$repo.git" "$repo" \
               || git clone --depth 1 "https://github.com/takhogan/$repo.git" "$repo"
           done
           # screenplan-pikvm-lib (the fork, renamed) until it is on PyPI.
@@ -168,6 +173,7 @@ jobs:
         run: |
           for repo in screenplan-contracts screenplan-contracts-py; do
             git clone --depth 1 --branch "$GITHUB_REF_NAME" "https://github.com/takhogan/$repo.git" "$RUNNER_TEMP/$repo" \
+              || git clone --depth 1 --branch "$CONTRACTS_FALLBACK_REF" "https://github.com/takhogan/$repo.git" "$RUNNER_TEMP/$repo" \
               || git clone --depth 1 "https://github.com/takhogan/$repo.git" "$RUNNER_TEMP/$repo"
           done
           python -m pip install build
