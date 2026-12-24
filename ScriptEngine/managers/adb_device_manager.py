@@ -208,6 +208,9 @@ class ADBDeviceManager(DeviceManager):
         self.auto_detect_adb_port = None
         self.adb_port = None
         self.full_ip = None
+        # A device adb already lists under this serial (a USB phone, or one
+        # connected beforehand): used as it is, with no port to find.
+        self.adb_serial = None
         self.screen_orientation = None
 
         if input_source is not None:
@@ -238,7 +241,8 @@ class ADBDeviceManager(DeviceManager):
                         'deviceName' : ('"' + adb_args['deviceName'] + '"') if "deviceName" in adb_args else None,
                         'windowName' : '"' + adb_args['name'] + '"',
                         'adbPort' : '"' + adb_args['port'] + '"',
-                        'adbIp' : adb_args['ip'] if 'ip' in adb_args else None
+                        'adbIp' : adb_args['ip'] if 'ip' in adb_args else None,
+                        'serial' : adb_args.get('serial'),
                     }
                 }, {}, {})
             except Exception as e:
@@ -252,6 +256,7 @@ class ADBDeviceManager(DeviceManager):
         emulator_type = state_eval(configurationAction['actionData']['emulatorType'], {}, state)
         self.emulator_type = emulator_type
         state['EMULATOR_TYPE'] = emulator_type
+        self.adb_serial = configurationAction['actionData'].get('serial') or None
         script_logger.log('configuring emulator of type', self.emulator_type)
 
         # Extract IP from actionData if type is adb
@@ -686,6 +691,9 @@ class ADBDeviceManager(DeviceManager):
     def detect_adb_port(self):
         script_logger = ScriptLogger.get_logger()
         og_port = self.adb_port
+        if self.adb_serial:
+            self.full_ip = self.adb_serial
+            return
         if not self.auto_detect_adb_port:
             self.full_ip = self.adb_ip + ':' + self.adb_port
             return

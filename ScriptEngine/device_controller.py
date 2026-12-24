@@ -231,6 +231,61 @@ def load_file_input(device_value):
     }
 
 
+def find_adb():
+    """The adb executable: $PATH, then $ANDROID_HOME / $ANDROID_SDK_ROOT, then the SDK's default place."""
+    import shutil
+    found = shutil.which('adb')
+    if found:
+        return found
+    exe = 'adb.exe' if sys.platform == 'win32' else 'adb'
+    roots = [os.environ.get('ANDROID_HOME'), os.environ.get('ANDROID_SDK_ROOT')]
+    if sys.platform == 'win32':
+        roots.append(os.path.join(os.environ.get('LOCALAPPDATA', ''), 'Android', 'Sdk'))
+    elif sys.platform == 'darwin':
+        roots.append(os.path.expanduser('~/Library/Android/sdk'))
+    else:
+        roots.append(os.path.expanduser('~/Android/Sdk'))
+    for root in roots:
+        if root and os.path.isfile(os.path.join(root, 'platform-tools', exe)):
+            return os.path.join(root, 'platform-tools', exe)
+    return None
+
+
+def adb_ready_serials(adb_path, timeout=15):
+    """The serials `adb devices` lists as ready ("device"), or None when adb does not answer."""
+    import subprocess
+    try:
+        completed = subprocess.run([adb_path, 'devices'], capture_output=True, text=True, timeout=timeout,
+                                   stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    serials = []
+    for line in completed.stdout.splitlines()[1:]:
+        serial, _, state = line.partition('\t')
+        if serial.strip() and state.strip() == 'device':
+            serials.append(serial.strip())
+    return serials
+
+
+def attached_adb_params(device_id):
+    """The params of an adb:SERIAL device that host_devices_config.json does not
+    hold but adb lists as ready on this machine (a USB phone on a CI runner),
+    or None."""
+    serial = device_id.split(':', 1)[1]
+    adb_path = find_adb()
+    if not serial or adb_path is None:
+        script_logger.log('DEVICE CONTROLLER: no adb found to look for', device_id, level='error')
+        return None
+    serials = adb_ready_serials(adb_path)
+    if not serials or serial not in serials:
+        script_logger.log('DEVICE CONTROLLER: adb devices does not list', serial, 'as ready:', serials, level='error')
+        return None
+    return {'type': 'adb', 'serial': serial, 'name': 'adb ' + serial, 'port': '',
+            # configure_adb evaluates adbPath as an expression: a string literal.
+            'adbPath': repr(adb_path),
+            'deviceId': device_id}
+
+
 def how_to_bind(slot):
     """How a caller binds an unbound slot, for each way a run is started (the MCP tools, the studio, the command line)."""
     return ('Bind each when starting the script: devices: {{"{0}": "<device id>"}} in an MCP run_script or test_actions call, '
@@ -387,11 +442,16 @@ class DeviceController:
         if device_type == 'python':
             return self._host(slot)
         params = self.get_device_params(value)
+        if params is None and value.startswith('adb:'):
+            # No controller registered it: a device adb lists under that
+            # serial (a phone on this machine's USB) is used as it is.
+            params = attached_adb_params(value)
         if params is None:
             raise DeviceUnavailableError(
-                'DEVICE CONTROLLER: slot {} is bound to {}, which {} no longer holds. Reconnect it '
+                'DEVICE CONTROLLER: slot {} is bound to {}, which {} no longer holds{}. Reconnect it '
                 'on the controller, or bind a different device ({}=<device>).'.format(
-                    slot, value, DEVICES_CONFIG_PATH, slot)
+                    slot, value, DEVICES_CONFIG_PATH,
+                    ", and which `adb devices` does not list as ready" if value.startswith('adb:') else '', slot)
             )
         params = dict(params)
         params.setdefault('deviceId', value)
