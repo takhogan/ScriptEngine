@@ -1,0 +1,67 @@
+# SPDX-FileCopyrightText: Tak Hogan
+# SPDX-License-Identifier: Apache-2.0
+#
+# The Phase 1 real-phone check: examples/PhoneCheck on an Android phone
+# attached to a self-hosted runner, through the action (actions/run) and
+# through pytest-screenplan. Run by hand only (workflow_dispatch): a
+# self-hosted runner must never run code from other people's pull requests.
+#
+# Kept here because this session may not push workflow files: move it to
+# .github/workflows/phone-check.yml (git mv, commit, push). It needs a runner
+# labelled screenplan-phone and the repository variable PHONE_SERIAL
+# (docs/real-phone-checklist.md).
+name: phone check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  action:
+    runs-on: [self-hosted, screenplan-phone]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./actions/run
+        env:
+          # How a script's getSecret is fed: PhoneCheck reads none.
+          SCREENPLAN_SECRET_EXAMPLE_TOKEN: ${{ secrets.EXAMPLE_TOKEN }}
+        with:
+          script: examples/PhoneCheck
+          devices: phone0=adb:${{ vars.PHONE_SERIAL }}
+          contracts-ref: claude/phase0-screenplan-package
+          artifact-name: phone-check-action
+
+  pytest:
+    runs-on: [self-hosted, screenplan-phone]
+    needs: action
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install screenplan and pytest-screenplan into a venv
+        shell: bash
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          bin="$RUNNER_TEMP/venv/bin"; [ -d "$bin" ] || bin="$RUNNER_TEMP/venv/Scripts"
+          echo "VENV_BIN=$bin" >> "$GITHUB_ENV"
+          ref=claude/phase0-screenplan-package
+          "$bin/python" -m pip install \
+            "screenplan-contracts-schemas @ git+https://github.com/takhogan/screenplan-contracts@$ref" \
+            "screenplan-contracts @ git+https://github.com/takhogan/screenplan-contracts-py@$ref" \
+            . ./pytest-screenplan
+      - name: pytest on the phone
+        shell: bash
+        env:
+          SCREENPLAN_KEYCHAIN: none
+        run: |
+          "$VENV_BIN/python" -m pytest examples/phone_tests -p no:cacheprovider \
+            --screenplan-device "phone0=adb:${{ vars.PHONE_SERIAL }}" \
+            --screenplan-data-root "$RUNNER_TEMP/screenplan-data" \
+            --junitxml "$RUNNER_TEMP/junit.xml" -o junit_logging=system-out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phone-check-pytest
+          path: |
+            ${{ runner.temp }}/junit.xml
+            ${{ runner.temp }}/screenplan-data/logs/
