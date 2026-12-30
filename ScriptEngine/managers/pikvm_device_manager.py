@@ -1,19 +1,5 @@
-# ScriptEngine - Backend engine for ScreenPlan Scripts
-# Copyright (C) 2024  ScriptEngine Contributors
-#
-# This program is free software; you can redistribute it and/or modify
-# it under the terms of the GNU General Public License as published by
-# the Free Software Foundation; either version 3 of the License, or
-# (at your option) any later version.
-#
-# This program is distributed in the hope that it will be useful,
-# but WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-# GNU General Public License for more details.
-#
-# You should have received a copy of the GNU General Public License along
-# with this program; if not, write to the Free Software Foundation, Inc.,
-# 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 
 from .device_manager import DeviceManager
 from typing import List
@@ -29,7 +15,12 @@ if 'PIKVM_LIB_LOG_FILE' not in os.environ:
     os.makedirs(LOGS_FOLDER, exist_ok=True)
     os.environ['PIKVM_LIB_LOG_FILE'] = os.path.join(LOGS_FOLDER, 'pikvm.log')
 
-from pikvm_lib import PiKVM
+try:
+    from pikvm_lib import PiKVM
+except ImportError:
+    # pikvm-lib is the [pikvm] extra (GPL-3.0); without it the manager still
+    # imports, and only connecting to a PiKVM fails.
+    PiKVM = None
 import cv2
 import numpy
 import threading
@@ -78,11 +69,24 @@ INPUT_CHECK_TIMEOUT_SECONDS = 3.0
 
 class PiKVMDeviceManager(DeviceManager):
     def __init__(self, hostname, username, password, input_source=None):
-        self.instance = PiKVM(
-            hostname, username, password,
-            http_timeout=PIKVM_HTTP_TIMEOUT_SECONDS,
-            ws_timeout=PIKVM_WEBSOCKET_TIMEOUT_SECONDS,
-        )
+        if PiKVM is None:
+            from ScriptEngine.common.device_errors import DEVICE_EXTRAS, MissingDeviceExtraError
+            raise MissingDeviceExtraError(DEVICE_EXTRAS['pikvm'][1])
+        try:
+            self.instance = PiKVM(
+                hostname, username, password,
+                http_timeout=PIKVM_HTTP_TIMEOUT_SECONDS,
+                ws_timeout=PIKVM_WEBSOCKET_TIMEOUT_SECONDS,
+            )
+        except TypeError as e:
+            if 'timeout' not in str(e):
+                raise
+            # PyPI's pikvm-lib 0.5.0 has no timeouts; the engine needs the fork
+            # the [pikvm] extra and setup/venv_requirements.txt pin.
+            from ScriptEngine.common.device_errors import DeviceUnavailableError
+            raise DeviceUnavailableError(
+                'PiKVM: the installed pikvm-lib takes no timeouts ({}). Install the one '
+                "pip install 'screenplan[pikvm]' pins.".format(e)) from e
         if input_source is not None:
             self.input_source = input_source
             self.dummy_mode = True

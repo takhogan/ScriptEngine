@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """Unit tests for the Add Device form's iOS prerequisite checks.
 
 Nothing here talks to a device: usbmux and the lockdown client are patched out,
@@ -8,6 +10,8 @@ tunnel from one machine.
 import json
 
 import pytest
+
+pytest.importorskip('pymobiledevice3', reason='needs the [ios] extra')
 
 from ScriptEngine.helpers import ios_setup_helper as helper
 
@@ -139,8 +143,10 @@ def test_a_handler_that_raises_is_reported_not_raised(monkeypatch):
 def test_every_action_accepts_a_udid():
     # run_setup_action passes one to whichever handler it dispatches to, so a
     # handler that did not take one would fail only when its button was pressed.
+    # Bound, not called: calling one talks to usbmuxd, which a CI host has not.
+    import inspect
     for handler in helper.SETUP_ACTIONS.values():
-        handler(None)
+        inspect.signature(handler).bind(None)
 
 
 # --------------------------------------------------------------------- discovery

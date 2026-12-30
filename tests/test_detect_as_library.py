@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """Detect helpers used as a library (UI_MAPPER.md §5.1): ScreenPlanUIMapper
 re-scores a script's templates against old screenshots with the engine's own
 matching, outside any run. This loads a script folder with the engine's loader
@@ -76,7 +78,9 @@ def test_a_detect_runs_without_a_run(tmp_path):
     assert out.returncode == 0, out.stderr[-2000:]
     assert 'Error in writer thread' not in out.stderr, out.stderr[-2000:]
     line = next(line for line in out.stdout.splitlines() if line.startswith('MATCHES '))
-    matches = json.loads(line[len('MATCHES '):])
+    # The logger's writer thread shares stdout and can finish its line on this
+    # one, so read the JSON and ignore what follows it.
+    matches, _ = json.JSONDecoder().raw_decode(line[len('MATCHES '):])
     assert matches and matches[0][:2] == [40, 80] and matches[0][2] > 0.99
     # Nothing was written under the data root: no logs, no run folder.
     assert list(data_root.rglob('*')) == []

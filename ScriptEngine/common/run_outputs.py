@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """outputs.json: a script's outputs in a form a program can read.
 
 outputs.txt, beside it, is for people: `<type> name: str(value)` per line. The

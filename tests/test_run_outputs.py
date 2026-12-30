@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """outputs.json beside outputs.txt: each output's value when JSON takes it,
 else its repr, and never a secret's value (agent-toolkits plan §7, item 2)."""
 import json

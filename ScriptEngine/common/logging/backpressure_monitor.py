@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """Periodic sampling of the engine's internal work queues.
 
 Every artifact an action produces is written by somebody else: action-log JSON by

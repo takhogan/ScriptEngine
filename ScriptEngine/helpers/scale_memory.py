@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """Which template scales work on a device: learned per (device, source size,
 capture size) pair, kept in {data root}/engineAssets/deviceScales/{device}.json.
 

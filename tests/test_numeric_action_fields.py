@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """Fields the action schema types as string|number (postActionDelay,
 counterThreshold, the random-variable bounds, scrollDistance, ...).
 

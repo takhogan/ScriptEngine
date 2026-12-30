@@ -1,0 +1,33 @@
+{
+ "targetSystem": "none",
+ "width": null,
+ "height": null,
+ "scriptMode": "train",
+ "deploymentToLibrary": false,
+ "devices": [
+  {
+   "slot": "phone0",
+   "kind": "phone",
+   "description": "any Android phone adb can reach"
+  }
+ ],
+ "scriptReference": {
+  "actionName": "scriptReference",
+  "actionGroup": 0,
+  "childGroups": [],
+  "parentGroups": [],
+  "actionData": {
+   "targetSystem": "none",
+   "scriptName": "PhoneCheck",
+   "scriptAttributes": [],
+   "branchingBehavior": "firstMatch",
+   "actionOrder": "sequential",
+   "scriptMaxActionAttempts": "3",
+   "onOutOfActionAttempts": "returnFailure",
+   "runMode": "run",
+   "libraryScript": false,
+   "postActionDelay": "0"
+  }
+ },
+ "scriptType": "library"
+}

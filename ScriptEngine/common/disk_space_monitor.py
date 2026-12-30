@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """Fails the run once the disk it writes to is nearly full.
 
 A run writes its action logs, overlay images and stdout to the data root while it

@@ -1,0 +1,17 @@
+ScreenPlan engine (the screenplan Python package, built from the ScriptEngine repository)
+Copyright (C) 2024-2026 ScriptEngine Contributors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Releases of ScriptEngine before this change were published under the GNU
+General Public License v3.0; those releases remain available under it.
+
+This product does not include or require any GPL-licensed library. Two
+optional extras install GPL-licensed packages, which are not part of this
+product and carry their own licences:
+  screenplan[ios]    pymobiledevice3 (GPL-3.0-or-later)
+  screenplan[pikvm]  pikvm-lib (GPL-3.0)
+Installing either extra runs that code in the same Python process.
+
+ScriptEngine/common/keyboard_keys.py lists the key names PyAutoGUI accepts
+(PyAutoGUI is BSD-3-Clause licensed; see its own LICENSE).

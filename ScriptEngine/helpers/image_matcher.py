@@ -1,19 +1,5 @@
-# ScriptEngine - Backend engine for ScreenPlan Scripts
-# Copyright (C) 2024  ScriptEngine Contributors
-#
-# This program is free software; you can redistribute it and/or modify
-# it under the terms of the GNU General Public License as published by
-# the Free Software Foundation; either version 3 of the License, or
-# (at your option) any later version.
-#
-# This program is distributed in the hope that it will be useful,
-# but WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-# GNU General Public License for more details.
-#
-# You should have received a copy of the GNU General Public License along
-# with this program; if not, write to the Free Software Foundation, Inc.,
-# 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 
 import os
 
@@ -33,6 +19,18 @@ from ScriptEngine.common.logging.script_logger import ScriptLogger
 from ScriptEngine.common.logging.log_overlay import Overlay, bgr_to_hex, int_point
 
 script_logger = ScriptLogger()
+
+
+class ImageMatchError(Exception):
+    """A template match that cannot be run (a template that will not convert,
+    a match with no results). Raised instead of exiting the process, so a
+    detect called as a library, or the engine, can report it."""
+
+
+class DetectorUnavailableError(ImageMatchError):
+    """A detectObject names a detector the engine does not implement."""
+
+
 class ImageMatcher:
     def __init__(self):
         pass
@@ -60,10 +58,10 @@ class ImageMatcher:
             pass
         elif detector_name == "logisticClassifier":
             script_logger.log("logistic detector unimplemented ", level='error')
-            exit(0)
+            raise DetectorUnavailableError('detector logisticClassifier is not implemented')
         else:
             script_logger.log("detector unimplemented! ", level='error')
-            exit(0)
+            raise DetectorUnavailableError('detector {} is not implemented'.format(detector_name))
 
         output_mask = floating_detect_obj["outputMask_single_channel"]
         if tuple(scale) != (1.0, 1.0):
@@ -213,7 +211,7 @@ class ImageMatcher:
             match_mask = ImageMatcher.template_match_mask(search_template, mask_gray) if use_mask else None
         except cv2.error:
             script_logger.log('error converting the template for matching', level='error')
-            exit(1)
+            raise ImageMatchError('could not convert the template for matching')
         matcher = scale_search.ScaleMatcher(screencap_im_bgr, template_bgr, match_mask, use_color)
         rx = capture_size[0] / source_size[0]
         ry = capture_size[1] / source_size[1]
@@ -432,7 +430,7 @@ class ImageMatcher:
             except cv2.error as e:
                 if is_match_error:
                     script_logger.log('error in resized match template : ', e, level='error')
-                    exit(1)
+                    raise ImageMatchError('template match on the resized capture failed: {}'.format(e)) from e
                 else:
                     parse_resized_img = False
             if parse_resized_img:
@@ -480,7 +478,7 @@ class ImageMatcher:
         match_img_index = 1
         if thresholded_match_results is None:
             script_logger.log('image matching failed as thresholded_match_results is None, check inputExpression of action', level='error')
-            exit(1)
+            raise ImageMatchError('image matching failed: no match results, check the action\'s inputExpression')
         unpacked_results = list(zip(*thresholded_match_results[::-1]))
         initial_matches = len(unpacked_results)
         for pt in unpacked_results:

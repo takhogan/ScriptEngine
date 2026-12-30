@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """The run-time secret gate (agent-toolkits plan §7 item 3, §9): with
 --approved-secrets, a getSecret for a secret not on the list sends nothing and
 stops the run for approval; without the flag, every secret is read as before.

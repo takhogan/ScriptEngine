@@ -1,10 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
+import os
 import random
 import time
 
 import cv2
 import numpy as np
 import pytest
-import tesserocr
+
+if os.environ.get('SCREENPLAN_REQUIRE_OCR'):
+    import tesserocr
+else:
+    tesserocr = pytest.importorskip('tesserocr', reason='needs the [tesseract] extra')
 from PIL import Image
 
 import ScriptEngine.helpers.image_to_text_action_helper as helper_mod

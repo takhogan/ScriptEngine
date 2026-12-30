@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """Makes a screenshot that cannot be taken a failed check, for a while.
 
 A device that shows nothing used to end the run: a PC behind a PiKVM with no

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 import sys
 from pathlib import Path
 
@@ -13,7 +15,8 @@ from ScriptEngine.common.logging.script_logger import ScriptLogger, thread_local
 def run_folder(tmp_path):
     folder = tmp_path / 'logs' / '00001-test-run'
     folder.mkdir(parents=True)
-    return str(folder) + '/'
+    # Forward slashes, as the engine records log paths (relative_data_path).
+    return folder.as_posix() + '/'
 
 
 @pytest.fixture

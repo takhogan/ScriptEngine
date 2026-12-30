@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """The editor's live view and live drag on the device controller: a device's
 captures run beside its inputs (two lanes), and `click_and_drag ... live <ms>`
 is a short drag instead of a humanized one. Nothing here touches a device: the
@@ -296,7 +298,7 @@ class RecordingInput:
         return lambda *args, **kwargs: self.calls.append((name, args, kwargs))
 
 
-def test_a_desktop_live_drag_presses_moves_straight_and_releases(monkeypatch):
+def test_a_desktop_live_drag_presses_moves_straight_and_releases(monkeypatch, desktop_extra):
     from ScriptEngine.managers import desktop_device_manager as desktop_mod
     from ScriptEngine.managers.desktop_device_manager import DesktopDeviceManager
 

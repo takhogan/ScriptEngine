@@ -1,4 +1,5 @@
-from pyautogui import KEYBOARD_KEYS 
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 import time
 
 from .random_variable_helper import RandomVariableHelper
@@ -10,7 +11,7 @@ from .user_secrets_helper import SecureSecret
 from .typeable_text import UntypeableTextError
 script_logger = ScriptLogger()
 
-KEYBOARD_KEYS = set(KEYBOARD_KEYS)
+from ScriptEngine.common.keyboard_keys import KEYBOARD_KEYS
 
 
 

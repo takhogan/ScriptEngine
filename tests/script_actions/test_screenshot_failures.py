@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """A screenshot that cannot be taken fails the action that needed it, for up to
 SCREENSHOT_FAILURE_LIMIT_SECONDS per device, and then ends the run.
 
@@ -22,7 +24,6 @@ from ScriptEngine.common.screenshot_failures import (
 )
 from ScriptEngine.device_controller import DeviceController
 import ScriptEngine.helpers.device_action_interpreter as dai_mod
-import ScriptEngine.managers.desktop_device_manager as desktop_mod
 import ScriptEngine.managers.pikvm_device_manager as pikvm_mod
 from fake_pikvm import FakeClock, install
 import ScriptEngine.parallelized_script_executor as pse_mod
@@ -317,9 +318,10 @@ def test_parallel_detects_share_one_failed_screenshot(kvm, no_detect_input, monk
     assert executor_logger.configured == [actions[1]['script_logger']]
 
 
-def test_desktop_keyboard_does_not_need_the_screen(monkeypatch):
+def test_desktop_keyboard_does_not_need_the_screen(monkeypatch, desktop_extra):
     """The desktop manager initializes (and so takes a screenshot) before every
     key; a screen it cannot capture must not stop the key."""
+    import ScriptEngine.managers.desktop_device_manager as desktop_mod
     sent = []
     monkeypatch.setattr(desktop_mod, '_input_module', SimpleNamespace(
         keyDown=lambda key: sent.append(('down', key)),

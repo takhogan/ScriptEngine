@@ -1,0 +1,165 @@
+# SPDX-FileCopyrightText: Tak Hogan
+# SPDX-License-Identifier: Apache-2.0
+#
+# takhogan/ScriptEngine/actions/run@<ref>: run a ScreenPlan script on a
+# self-hosted runner with the device attached (G3). Installs the screenplan
+# package into a venv (from a wheel you give, or from this repository at the
+# action's ref; nothing is on PyPI yet), runs `screenplan run --json`,
+# uploads run-result.json and the zipped run folder as an artifact, and
+# fails the job when the run did not pass. See actions/run/README.md.
+#
+# Secrets: give each as SCREENPLAN_SECRET_<NAME> in the step's env, from
+# GitHub secrets. The keychain is off in the run unless `keychain: true`.
+name: ScreenPlan run
+description: Run a ScreenPlan script on a device attached to a self-hosted runner, and upload its run-result.json.
+author: ScriptEngine Contributors
+branding:
+  icon: smartphone
+  color: blue
+
+inputs:
+  script:
+    description: The script folder to run, relative to the workspace.
+    required: true
+  devices:
+    description: Device bindings, SLOT=URI, one per line or space-separated (phone0=adb:SERIAL, desktop0=pikvm:NAME, phone0=sim:PACK).
+    required: false
+    default: ''
+  inputs:
+    description: A JSON file of {input name, value}, relative to the workspace.
+    required: false
+    default: ''
+  inputs-json:
+    description: >-
+      The same as inline JSON, such as {"user": "a"}. Ignored when `inputs` is set.
+    required: false
+    default: ''
+  timeout:
+    description: The run's timeout in seconds.
+    required: false
+    default: '1800'
+  wheel:
+    description: >-
+      The screenplan wheel to install (a path or a glob, relative to the
+      workspace). Its folder is also searched for the wheels it depends on
+      (screenplan-contracts, screenplan-contracts-schemas). Empty: install
+      from this repository at the action's ref.
+    required: false
+    default: ''
+  find-links:
+    description: More folders of wheels pip may install from, space-separated.
+    required: false
+    default: ''
+  contracts-ref:
+    description: >-
+      When installing from this repository with no wheels for the contracts:
+      the git ref of takhogan/screenplan-contracts and screenplan-contracts-py
+      to install them from.
+    required: false
+    default: main
+  extras:
+    description: The package's extras, comma-separated (pikvm, ios, ocr...). Their own unpublished wheels go in find-links.
+    required: false
+    default: ''
+  python:
+    description: The Python (3.10 or later) that makes the venv.
+    required: false
+    default: python3
+  venv:
+    description: Where the venv goes. Default runner.temp/screenplan-venv, made afresh each run.
+    required: false
+    default: ''
+  data-root:
+    description: >-
+      The run's data root: run folders, and host_devices_config.json for
+      pikvm: devices. Default runner.temp/screenplan-data. An adb:SERIAL that
+      `adb devices` lists needs no config.
+    required: false
+    default: ''
+  keychain:
+    description: Let the run read this machine's keychain too ('true'). Default off, so secrets come from SCREENPLAN_SECRET_<NAME> only.
+    required: false
+    default: 'false'
+  approved-secrets:
+    description: Space-separated secret names the run may read; set, any other getSecret stops the run (needs_approval).
+    required: false
+    default: ''
+  artifact-name:
+    description: The uploaded artifact's name.
+    required: false
+    default: screenplan-run
+  fail-on-failure:
+    description: Fail the step when the run did not pass ('true').
+    required: false
+    default: 'true'
+
+outputs:
+  status:
+    description: run-result.json's status (passed, failed, timed_out, needs_user...).
+    value: ${{ steps.run.outputs.status }}
+  exit-code:
+    description: screenplan run's exit code.
+    value: ${{ steps.run.outputs.exit-code }}
+  run-result:
+    description: The path of the run's run-result.json.
+    value: ${{ steps.run.outputs.run-result }}
+  run-folder:
+    description: The run folder.
+    value: ${{ steps.run.outputs.run-folder }}
+  outputs:
+    description: The script's outputs, a JSON object of {name, value}.
+    value: ${{ steps.run.outputs.outputs }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install screenplan
+      id: install
+      shell: bash
+      env:
+        SP_PYTHON: ${{ inputs.python }}
+        SP_VENV: ${{ inputs.venv }}
+        SP_WHEEL: ${{ inputs.wheel }}
+        SP_FIND_LINKS: ${{ inputs.find-links }}
+        SP_CONTRACTS_REF: ${{ inputs.contracts-ref }}
+        SP_EXTRAS: ${{ inputs.extras }}
+        SP_ACTION_PATH: ${{ github.action_path }}
+        SP_RUNNER_TEMP: ${{ runner.temp }}
+      run: bash "$SP_ACTION_PATH/install.sh"
+
+    - name: Run the script
+      id: run
+      shell: bash
+      env:
+        SP_BIN: ${{ steps.install.outputs.bin }}
+        SP_SCRIPT: ${{ inputs.script }}
+        SP_DEVICES: ${{ inputs.devices }}
+        SP_INPUTS: ${{ inputs.inputs }}
+        SP_INPUTS_JSON: ${{ inputs.inputs-json }}
+        SP_TIMEOUT: ${{ inputs.timeout }}
+        SP_DATA_ROOT: ${{ inputs.data-root }}
+        SP_KEYCHAIN: ${{ inputs.keychain }}
+        SP_APPROVED_SECRETS: ${{ inputs.approved-secrets }}
+        SP_ACTION_PATH: ${{ github.action_path }}
+        SP_RUNNER_TEMP: ${{ runner.temp }}
+      run: bash "$SP_ACTION_PATH/run.sh"
+
+    - name: Upload run-result.json and the run
+      if: always() && steps.run.outputs.out-dir != ''
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: |
+          ${{ steps.run.outputs.out-dir }}/run-result.json
+          ${{ steps.run.outputs.out-dir }}/run.zip
+        if-no-files-found: warn
+
+    - name: Fail the job on a failed run
+      if: inputs.fail-on-failure == 'true' && steps.run.outputs.exit-code != '0'
+      shell: bash
+      env:
+        SP_STATUS: ${{ steps.run.outputs.status }}
+        SP_CODE: ${{ steps.run.outputs.exit-code }}
+      run: |
+        echo "::error title=ScreenPlan run ${SP_STATUS:-did not start}::screenplan run exited ${SP_CODE:-?}; run-result.json and the run are in the artifact"
+        exit 1

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """Overlays must render to exactly the post images the engine used to write.
 
 Each case builds the overlay with the engine's builder, renders it with the

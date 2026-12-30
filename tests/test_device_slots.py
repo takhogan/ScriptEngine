@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """Device slots (interface version 23, workspace docs/specs/device-slots.md).
 
 The --device binding list, the load-time v22 mapping (checked against
@@ -237,9 +239,19 @@ class FakeManager:
 
 @pytest.fixture
 def controller(monkeypatch):
+    import types
     import ScriptEngine.device_controller as dc
-    from ScriptEngine.managers import desktop_device_manager, adb_device_manager
-    monkeypatch.setattr(desktop_device_manager, 'DesktopDeviceManager', lambda props, src: FakeManager('desktop', None, src))
+    from ScriptEngine.managers import adb_device_manager
+    fake_desktop = lambda props, src: FakeManager('desktop', None, src)
+    try:
+        from ScriptEngine.managers import desktop_device_manager
+        monkeypatch.setattr(desktop_device_manager, 'DesktopDeviceManager', fake_desktop)
+    except (Exception, SystemExit):
+        # No [desktop] extra or display: the controller imports the module by
+        # name when it makes the desktop device, so a stand-in module serves.
+        stand_in = types.ModuleType('ScriptEngine.managers.desktop_device_manager')
+        stand_in.DesktopDeviceManager = fake_desktop
+        monkeypatch.setitem(sys.modules, 'ScriptEngine.managers.desktop_device_manager', stand_in)
     monkeypatch.setattr(adb_device_manager, 'ADBDeviceManager',
                         lambda props, params, src, **kw: FakeManager('adb:' + params.get('deviceId', 'file'), params, src))
     config = {'avd:Pixel_7': {'deviceId': 'avd:Pixel_7', 'type': 'avd'},

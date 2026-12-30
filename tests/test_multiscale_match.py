@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """Learned multi-scale template matching (docs/multiscale-template-matching.md):
 a capture of another size than the template's source screen is searched at
 other template scales, and what works is learned per device."""

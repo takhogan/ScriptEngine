@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """A parallel detect's worker gets its screenshot and template arrays as
 read-only views of shared memory (ScriptEngine/shared_memory_args.py), so the
 detect code must never write into them. This runs every detect path on

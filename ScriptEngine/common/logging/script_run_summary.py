@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """In-process facts about a finished run that no post-process can recover.
 
 Run timing is deliberately absent: it is reconstructed from the action-log

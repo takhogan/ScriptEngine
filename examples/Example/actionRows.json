@@ -1,0 +1,84 @@
+[
+ {
+  "actions": [
+   {
+    "actionName": "detectObject",
+    "actionGroup": 1,
+    "actionLabel": null,
+    "rowIndex": 0,
+    "actionIndex": 0,
+    "childGroups": [
+     {
+      "srcGroup": 1,
+      "destGroup": 2,
+      "destRowIndex": 1,
+      "destActionIndex": 0,
+      "type": "firstMatch"
+     }
+    ],
+    "parentGroups": [],
+    "actionData": {
+     "targetSystem": "phone0",
+     "detectActionType": "floatingObject",
+     "matchMode": "bestMatch",
+     "detectorName": "pixelDifference",
+     "threshold": "0.9",
+     "useColor": true,
+     "maxMatches": 1,
+     "useImageRescaledToScreenOnly": false,
+     "maskLocation": "null",
+     "inputExpression": "",
+     "outputVarName": "detectObject_0",
+     "positiveExamples": [
+      {
+       "floatingObject": {
+        "img": null,
+        "mask": null,
+        "sourceScreenHeight": 200,
+        "sourceScreenWidth": 120
+       }
+      }
+     ],
+     "postActionDelay": ""
+    },
+    "actionAssets": [
+     {
+      "filePath": "assets/template.png",
+      "attributePath": "actionData.positiveExamples.0.floatingObject.img",
+      "assetType": "image"
+     },
+     {
+      "filePath": "assets/mask.png",
+      "attributePath": "actionData.positiveExamples.0.floatingObject.mask",
+      "assetType": "image"
+     }
+    ]
+   }
+  ],
+  "actionRowIndex": 0,
+  "rowID": 0
+ },
+ {
+  "actions": [
+   {
+    "actionName": "variableAssignment",
+    "actionGroup": 2,
+    "actionLabel": null,
+    "rowIndex": 1,
+    "actionIndex": 0,
+    "childGroups": [],
+    "parentGroups": [],
+    "actionData": {
+     "targetSystem": "none",
+     "outputVarName": "found",
+     "inputExpression": "True",
+     "inputParser": "eval",
+     "setIfNull": false,
+     "postActionDelay": ""
+    }
+   }
+  ],
+  "actionRowIndex": 1,
+  "rowID": 1
+ }
+]

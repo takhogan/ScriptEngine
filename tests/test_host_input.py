@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """Typing on Windows goes through pydirectinput, one press per character, with
 Shift held around the characters a US keyboard types with Shift; and the ADB
 device's host-keyboard keys go through the same module."""
@@ -254,7 +256,7 @@ def test_each_press_waits_as_long_as_pyautogui_did(monkeypatch):
     assert slept == [0.1]
 
 
-def test_off_windows_pyautogui_presses_the_key_as_before(monkeypatch):
+def test_off_windows_pyautogui_presses_the_key_as_before(monkeypatch, desktop_extra):
     pressed = []
     monkeypatch.setattr(host_input.pyautogui, 'press', pressed.append)
     assert host_input.press_key('A', module=host_input.pyautogui) is True
@@ -391,10 +393,10 @@ def test_a_failing_layout_check_types_as_if_no_key_were_dead(layout):
 
 # --- the devices --------------------------------------------------------------
 
-def test_desktop_key_press_goes_through_the_input_module(monkeypatch):
+def test_desktop_key_press_goes_through_the_input_module(monkeypatch, desktop_extra):
     from ScriptEngine.managers import desktop_device_manager as ddm
     fake = FakeDirectInput()
-    monkeypatch.setattr(host_input, 'input_module', fake)
+    monkeypatch.setitem(host_input.__dict__, 'input_module', fake)
     device = ddm.DesktopDeviceManager.__new__(ddm.DesktopDeviceManager)
     device.dummy_mode = False
     device._ensure_initialized_for_keyboard = lambda: None
@@ -406,10 +408,10 @@ def test_desktop_key_press_goes_through_the_input_module(monkeypatch):
     ]
 
 
-def test_desktop_key_press_failure_log_never_names_a_character(monkeypatch):
+def test_desktop_key_press_failure_log_never_names_a_character(monkeypatch, desktop_extra):
     from ScriptEngine.managers import desktop_device_manager as ddm
     logged = []
-    monkeypatch.setattr(host_input, 'input_module', FakeDirectInput(sent=False))
+    monkeypatch.setitem(host_input.__dict__, 'input_module', FakeDirectInput(sent=False))
     monkeypatch.setattr(ddm.script_logger, 'log', lambda *a, **k: logged.append(' '.join(map(str, a))))
     device = ddm.DesktopDeviceManager.__new__(ddm.DesktopDeviceManager)
     device.dummy_mode = False
@@ -425,7 +427,7 @@ def test_desktop_key_press_failure_log_never_names_a_character(monkeypatch):
 def test_adb_host_keys_go_through_the_input_module(monkeypatch):
     from ScriptEngine.managers import adb_device_manager as adm
     fake = FakeDirectInput()
-    monkeypatch.setattr(host_input, 'input_module', fake)
+    monkeypatch.setitem(host_input.__dict__, 'input_module', fake)
     monkeypatch.setattr(adm.script_logger, 'log', lambda *a, **k: None)
     device = adm.ADBDeviceManager.__new__(adm.ADBDeviceManager)
     device.key_down('shift')

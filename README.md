@@ -2,6 +2,11 @@
 
 ScriptEngine is a powerful automation framework and backend engine for ScreenPlan Scripts (https://screenplan.io). It provides cross-platform device automation capabilities with support for desktop computers, Android devices and PiKVM systems.
 
+> **Scripts are code.** Running a script runs its Python: its expressions,
+> conditions and `shellScript` actions run with your access to the machine,
+> whether you start it with `screenplan run`, `screenplan.run()`, the pytest
+> plugin or the GitHub Action. Run only scripts you trust.
+
 ## Features
 
 ### 🎯 Multi-Platform Device Support
@@ -31,81 +36,260 @@ ScriptEngine is a powerful automation framework and backend engine for ScreenPla
 
 ## Installation
 
-### Prerequisites
+Python 3.10 or later. The `screenplan` package is the engine, installable on
+Linux, macOS and Windows; the base install runs headless (no display) on
+simulated, still-image, ADB and PiKVM devices:
 
-1. **Python 3.8+** installed on your system
-2. **ADB (Android Debug Bridge)** for Android device support
-3. **Platform-specific dependencies** (see below)
+```bash
+pip install screenplan                 # the engine and the `screenplan` command
+pip install 'screenplan[desktop]'      # input and screenshots on this machine's own screen (pyautogui, mss)
+pip install 'screenplan[pikvm]'        # PiKVM devices (pikvm-lib, GPL-3.0: see "License")
+pip install 'screenplan[ios]'          # iOS devices (pymobiledevice3, GPL-3.0-or-later: see "License")
+pip install 'screenplan[ocr]'          # imageToTextAction with EasyOCR (torch)
+pip install 'screenplan[tesseract]'    # imageToTextAction with Tesseract (tesserocr; needs Tesseract itself, below)
+pip install 'screenplan[controller]'   # --screen-plan-server-attached: run under the ScreenPlan controller
+```
 
-### Platform-Specific Setup (Only if using imageToTextAction with tesseractOCR as the parser)
+The package is not on PyPI yet: build it from this repository with
+`python -m build` and install the wheel, or install the checkout itself with
+`pip install -e '.[desktop,pikvm]'`. ADB devices need `adb` on the PATH
+(https://developer.android.com/tools/releases/platform-tools).
+
+### Tesseract (only for imageToTextAction with the Tesseract parser)
 
 #### Windows
 ```bash
-# Install Tesseract OCR
-# Download from: https://github.com/UB-Mannheim/tesseract/wiki
-
-# Install TesserOCR wheel
+# Install Tesseract OCR: https://github.com/UB-Mannheim/tesseract/wiki
 pip install tesserocr-2.7.1-cp311-cp311-win_amd64.whl
-
-# Install ADB
-# Download from: https://developer.android.com/tools/releases/platform-tools
 ```
 
 #### macOS
 ```bash
-# Install Tesseract via Homebrew
 brew install tesseract
-
-# Settings Flags may be nescessary
+# Settings flags may be necessary:
 CFLAGS="-I/opt/homebrew/include -I/opt/homebrew/Cellar/leptonica/1.83.1/include" \
 LDFLAGS="-L/opt/homebrew/lib -L/opt/homebrew/Cellar/leptonica/1.83.1/lib" \
-
-# Install tesseract in virtualenv
 pip install --no-cache-dir tesserocr==2.6.0
 ```
 
 #### Linux
 ```bash
-# Install Tesseract
-sudo apt-get install tesseract-ocr
-
-# Install TesserOCR
+sudo apt-get install tesseract-ocr libtesseract-dev libleptonica-dev
 pip install tesserocr
 ```
 
-### Installation Steps
+### The controller's build
 
-1. **Clone the repository**:
-   ```bash
-   git clone https://github.com/takhogan/ScriptEngine.git
-   cd ScriptEngine
-   ```
-
-2. **Create virtual environment**:
-   ```bash
-   python -m venv venv
-   source venv/bin/activate  # On Windows: venv\Scripts\activate
-   ```
-
-3. **Install dependencies**:
-   ```bash
-   pip install -r setup/venv_requirements.txt
-   ```
+The ScreenPlan controller runs a PyInstaller bundle of this engine
+(`script_engine.spec`, `./runBuild.sh`), built from a venv made with
+`python setup/setup.py`, which installs `setup/venv_requirements.txt`
+(every extra, GPL ones included: the controller is GPL-3.0).
 
 ## Usage
 
-### Basic Usage
-
-Run a script using the script manager:
+### Run a script folder: `screenplan run`
 
 ```bash
-python ScriptEngine/script_manager.py --script-name my_script
+screenplan run ./Example --device phone0=sim:./Example/sim --inputs inputs.json --json
+```
+
+Runs the script in the folder, with no controller and no account, and prints
+its `run-result.json` (below). `examples/Example` is a script with a recorded
+sim pack, so the line above works on any machine, with no display and no
+device. Options:
+
+- `--device SLOT=URI`, repeatable: `phone0=adb:SERIAL`, `desktop0=pikvm:NAME`,
+  `desktop0=host` (this machine's screen, needs `[desktop]`),
+  `phone0=file:screen.png` (a still image), or `SLOT=sim:PACK_FOLDER` (a
+  simulated device; it answers every slot, so give it once). `adb:` and
+  `pikvm:` devices are looked up in `{data root}/assets/host_devices_config.json`.
+- `--inputs FILE`: a JSON object of input values, taken as they are (never
+  evaluated as Python).
+- `--json`: print `run-result.json` to stdout; every log line goes to stderr.
+- `--timeout SECONDS` (default 1800), `--log-level`, `--data-root DIR` (where
+  run folders go, under `logs/`; default `$SCREENPLAN_DATA_ROOT`, then the
+  per-user app data folder), `--approved-secrets NAME...`, `--started-by WHO`
+  (run-result.json's `startedBy`).
+
+An `adb:SERIAL` that `host_devices_config.json` does not hold is used as it
+is when `adb devices` lists it as ready, so a phone on this machine's USB
+needs no controller and no config file.
+
+A `scriptReference` finds a script among the folder's siblings first, then in
+the library (`{data root}/scripts/scriptLibrary/{workspace}/`), so a repository
+of scripts runs as it is, in CI for one.
+
+**Scripts are code.** A script's expressions, conditions and `shellScript`
+actions are Python and shell run with your access to the machine. Run only
+scripts you trust.
+
+#### Secrets and prompts without a controller
+
+- A `getSecret` looks in three places, in order:
+  1. the OS keychain (macOS Keychain, Windows Credential Manager, the Secret
+     Service on Linux), in this installation's namespace (below);
+  2. the environment variable `SCREENPLAN_SECRET_<NAME>`: the name upper-cased,
+     every character that is not a letter or digit turned into `_` (`api-key` →
+     `SCREENPLAN_SECRET_API_KEY`);
+  3. a file named after the secret in `SCREENPLAN_SECRETS_DIR` (else systemd's
+     `$CREDENTIALS_DIRECTORY`): Docker secrets (`/run/secrets`), a Kubernetes
+     secret mount, systemd `LoadCredentialEncrypted=`. One trailing newline is
+     dropped.
+
+  `updateSecret` writes the keychain.
+- A `userPromptAction` asks on the terminal when stdin is one. Otherwise the
+  run stops with status `needs_user` (exit code 4) and `needs_user.json` in the
+  run folder, instead of guessing an answer.
+- Under the controller (`--screen-plan-server-attached`) both go to the
+  controller, as before. Messages and calendar actions need the controller.
+
+#### `screenplan secrets`
+
+```bash
+screenplan secrets set api-key            # asks for the value without echo
+printf '%s' "$TOKEN" | screenplan secrets set api-key   # or reads it from stdin
+screenplan secrets list                   # names and when each last changed; never values
+screenplan secrets list --all --json      # every screenplan namespace on this machine
+screenplan secrets delete api-key
+screenplan secrets export --to-controller # copy this venv's secrets into a controller's
+screenplan secrets namespace              # which namespace, and why
+```
+
+Each secret is one keychain item: service the namespace, account the secret's
+name. The list is read from the keychain itself (there is no index file):
+`SecItemCopyMatching` on macOS, `CredEnumerate` with a `screenplan*` filter on
+Windows (items named `{namespace}/{name}`), the Secret Service's
+`SearchItems` on Linux (attributes `application=screenplan`, `service`,
+`username`).
+
+The namespace:
+
+| | Namespace |
+|---|---|
+| a pip installation | `screenplan:venv:<id>`, the id a hash of the venv's path; the path is in each item's comment |
+| `SCREENPLAN_SECRETS_PROFILE=<name>` | `screenplan:profile:<name>`: venvs that share secrets on purpose |
+| `SCREENPLAN_SECRETS_NAMESPACE=<ns>` | `<ns>` as given: what a controller passes to its runs (`screenplan`, or `screenplan:<installation id>`) |
+| the controller's bundled engine | `screenplan` |
+
+With no keychain (a container, a headless Linux host with no Secret Service)
+`set` refuses and says why: ScreenPlan keeps no secrets file of its own; give
+runs their secrets as `SCREENPLAN_SECRET_<NAME>` or files in
+`SCREENPLAN_SECRETS_DIR`. `SCREENPLAN_KEYCHAIN=none` turns the keychain off for
+a process (CI). On macOS, a secret copied between namespaces by
+`export --to-controller` is read once by the copying program, which macOS may
+ask to allow.
+
+#### `run-result.json` and exit codes
+
+Every run folder gets `run-result.json` beside `outputs.json`, however the run
+ends. Its schema is `run-result.schema.json` in screenplan-contracts:
+
+```json
+{
+  "version": 1, "status": "passed", "exitCode": 0,
+  "script": {"name": "Example", "id": "…", "commit": "…", "path": "/…/Example"},
+  "runId": "…", "devices": {"*": "sim:/…/Example/sim"},
+  "startedAt": "2026-12-23T07:33:17.022Z", "endedAt": "2026-12-23T07:33:17.202Z",
+  "outputs": {"found": {"type": "json", "value": true}},
+  "error": null, "needsApproval": null, "needsUser": null,
+  "startedBy": "cli", "runFolder": "/…/logs/00000-Example-…", "engine": {"name": "screenplan", "version": "…"}
+}
+```
+
+`error` is `{code, message, action}`, where `action` names the failing
+`{actionName}-{actionGroup}` when it is known. `screenplan run` exits with
+`exitCode`:
+
+| Exit code | status | error.code |
+|---|---|---|
+| 0 | `passed` | — |
+| 1 | `failed`, `error` | `SCRIPT_FAILED`, `ENGINE_ERROR` |
+| 2 | `error` | `INPUT_INVALID`, `SCRIPT_NOT_FOUND` (or bad arguments) |
+| 3 | `needs_approval` | `NEEDS_APPROVAL` |
+| 4 | `needs_user` | `NEEDS_USER` |
+| 5 | `timed_out` | `TIMEOUT` |
+| 6 | `error` | `DEVICE_UNAVAILABLE` |
+| 7 | `cancelled` | `CANCELLED` |
+
+`script-engine` (the controller's entry point) writes the same file but keeps
+its own exit codes: 0 when the run ends, whatever the script's status (the
+controller reads the status from the run's root action log), 1 on an error, 3
+for `NEEDS_APPROVAL` and 4 for `NEEDS_USER`.
+
+### From Python: `screenplan.run` and `screenplan.devices`
+
+```python
+import screenplan
+
+result = screenplan.run("./scripts/Login", devices={"phone0": "adb:SERIAL"}, inputs={"user": "a"})
+if not result.passed:
+    print(result.error.code, result.failing_action, result.failing_screenshot, result.run_folder)
+print(result.outputs)            # {name: value}
+result.raise_for_status()        # ScriptRunFailed unless it passed
+
+phone = screenplan.devices.connect("adb:SERIAL")
+image = phone.screenshot()       # numpy, H x W x 3, BGR
+phone.click(540, 1200)
+phone.drag(540, 1500, 540, 500)
+phone.key("enter")
+phone.type_text("hello")
+phone.scroll(0, 400)
+phone.close()
+```
+
+- `screenplan.run(path, devices=, inputs=, *, timeout=, data_root=, approved_secrets=, ...)`
+  runs `screenplan run` in a child Python and answers a typed `RunResult`
+  (run-result.json). A run that fails is a result, not an exception; a run
+  that cannot start (no script folder, a bad binding) raises
+  `ScreenplanError`. The child process keeps the engine's process-wide state
+  (its data root, logger, worker pools) out of yours.
+- `screenplan.devices.connect(uri)` answers a `Device`: `screenshot()`,
+  `click(x, y)`, `drag(x1, y1, x2, y2, duration_ms=None)`, `key(name)`
+  (`"ctrl+a"` for a chord where the device has a keyboard), `type_text(text)`,
+  `scroll(dx, dy, x=None, y=None)`, `size`, `close()`, the same calls on every
+  kind of device (`adb:`, `pikvm:`, `host`, `ios:` read-only, `sim:`, `file:`).
+  The package is typed (`py.typed`).
+
+`ScriptEngine` stays the internal module (the controller and the PyInstaller
+build use it); `screenplan` is the public face.
+
+### In pytest: `pytest-screenplan`
+
+[`pytest-screenplan/`](pytest-screenplan/README.md), a package of its own:
+
+```python
+def test_login(run_script, screenplan_device):
+    result = run_script("scripts/Login", inputs={"user": "a"})
+    assert result.passed, result.summary()
+```
+
+```bash
+pytest --screenplan-device phone0=adb:SERIAL
+```
+
+A failing test gets the failing action, its screenshot and the run folder in
+its report, its JUnit properties and attachments.
+
+### In GitHub Actions
+
+[`actions/run`](actions/run/README.md): `uses: takhogan/ScriptEngine/actions/run@<ref>`
+on a self-hosted runner with the device attached. It installs the package,
+runs the script, uploads `run-result.json` and the zipped run, and fails the
+job on a failed run.
+
+### The engine's own command line
+
+`script-engine` (or `python -m ScriptEngine.script_manager`) runs a script
+from the library under the data root, by name; the controller starts it so:
+
+```bash
+script-engine --script-name my_script
 ```
 
 ### Command Line Options
 
 ```bash
-python ScriptEngine/script_manager.py [OPTIONS]
+script-engine [OPTIONS]
 
 Options:
   --script-name TEXT     Name of the script to execute
@@ -120,7 +304,11 @@ Options:
                          stops the run with NEEDS_APPROVAL (no names: none may be read)
   --start-time TEXT      Script start time
   --system-script        Run as system script
-  --screen-plan-server   Enable ScriptActions that require the ScreenPlan.io server
+  --screen-plan-server-attached
+                         Secrets, prompts, messages and calendar actions go to this
+                         machine's controller (needs the [controller] extra)
+  --json                 Print run-result.json to stdout; logs go to stderr
+  --no-log-stdout        Log only to the run folder, not to stdout
 ```
 
 `python -m ScriptEngine.script_manager --help` lists every option.
@@ -228,6 +416,13 @@ its rows, a list of dicts, in `outputVarName`; a write stores
   }
 }
 ```
+
+### databaseCRUD (MongoDB)
+
+The `databaseCRUD` action (the `[database]` extra) reads its MongoDB user,
+password and cluster host from the `mongoDB` entry of the data root's
+`assets/service_credentials.json` (`username`, `password`, `host`); the host
+may come from `SCREENPLAN_MONGODB_HOST` instead. No host is built in.
 
 ### Device slots
 
@@ -395,7 +590,17 @@ ScriptEngine/
 
 ## License
 
-This project is licensed under the GNU General Public License v3 (GPLv3) - see the LICENSE file for details.
+Apache License 2.0: see [LICENSE](LICENSE) and [NOTICE](NOTICE). Each source
+file carries `SPDX-License-Identifier: Apache-2.0`.
+
+Releases of ScriptEngine before this change were published under the GNU
+General Public License v3.0 (GPL-3.0); they remain available under it.
+
+The package requires no GPL library. Two optional extras install GPL-licensed
+packages, which carry their own licences: `[ios]` (pymobiledevice3,
+GPL-3.0-or-later) and `[pikvm]` (pikvm-lib, GPL-3.0). Whoever installs one runs
+GPL code in the same Python process. The ScreenPlan controller's bundle
+includes both; the controller is GPL-3.0.
 
 ## Support
 

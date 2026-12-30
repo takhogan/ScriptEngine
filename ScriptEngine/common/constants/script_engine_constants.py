@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 import json
 import os
 import sys
@@ -95,7 +97,8 @@ def resolve_data_path(stored_path, *parts):
 
 VIBER_CREDENTIALS_FILEPATH = 'assets\\viber_credentials.json'
 RUNNING_SCRIPTS_PATH = data_path('tmp', 'running_scripts.json')
-SERVICE_CREDENTIALS_FILE_PATH = '..\\assets\\service_credentials.json'
+# databaseCRUD's MongoDB user, password and host ({"mongoDB": {...}}).
+SERVICE_CREDENTIALS_FILE_PATH = data_path('assets', 'service_credentials.json')
 # The controller's token, port and certificate are found by
 # screenplan-client-local-interface (clients/screenplan_api.py).
 DEVICES_CONFIG_PATH = data_path('assets', 'host_devices_config.json')

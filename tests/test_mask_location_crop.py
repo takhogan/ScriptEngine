@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """maskLocation, the area a template encloses, crops a match's output with its
 right and bottom included: [[left, top], [right, bottom]] from the template's
 top left, as the compiler (fillContainedAreaMask) writes it."""

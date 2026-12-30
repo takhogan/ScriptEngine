@@ -1,19 +1,5 @@
-# ScriptEngine - Backend engine for ScreenPlan Scripts
-# Copyright (C) 2024  ScriptEngine Contributors
-#
-# This program is free software; you can redistribute it and/or modify
-# it under the terms of the GNU General Public License as published by
-# the Free Software Foundation; either version 3 of the License, or
-# (at your option) any later version.
-#
-# This program is distributed in the hope that it will be useful,
-# but WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-# GNU General Public License for more details.
-#
-# You should have received a copy of the GNU General Public License along
-# with this program; if not, write to the Free Software Foundation, Inc.,
-# 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 
 import argparse
 import asyncio
@@ -36,6 +22,7 @@ from typing import Dict, List, NamedTuple, Optional
 from ScriptEngine.managers.device_manager import DeviceManager
 from ScriptEngine.managers.device_secrets_manager import DeviceSecretsManager
 from ScriptEngine.common.script_engine_utils import DummyFile
+from ScriptEngine.common.device_errors import DeviceUnavailableError, require_device_extra
 from ScriptEngine.common.screenshot_failures import ScreenshotFailureTracker, SCREENSHOT_FAILURE_LIMIT_SECONDS
 from ScriptEngine.common.logging.capture_log import CAPTURE_LOG, TAKEN_BY_ACTION
 
@@ -226,7 +213,8 @@ class ResolvedDevice(NamedTuple):
 
 def load_file_input(device_value):
     """The input-source params of a file:<path> value: one still image, as a file: run has always read it."""
-    file_path = ''.join(device_value.split(':')[1:])
+    # Everything after the scheme: a Windows path keeps its drive's colon.
+    file_path = device_value.split(':', 1)[1]
     file_type = os.path.splitext(file_path)[1]
     script_logger.log('DEVICE CONTROLLER: loading input source', file_path, 'file exists', os.path.exists(file_path), level='info')
     from ScriptEngine.common.script_engine_utils import imageFileExtensions
@@ -241,6 +229,61 @@ def load_file_input(device_value):
         'width': width,
         'height': height,
     }
+
+
+def find_adb():
+    """The adb executable: $PATH, then $ANDROID_HOME / $ANDROID_SDK_ROOT, then the SDK's default place."""
+    import shutil
+    found = shutil.which('adb')
+    if found:
+        return found
+    exe = 'adb.exe' if sys.platform == 'win32' else 'adb'
+    roots = [os.environ.get('ANDROID_HOME'), os.environ.get('ANDROID_SDK_ROOT')]
+    if sys.platform == 'win32':
+        roots.append(os.path.join(os.environ.get('LOCALAPPDATA', ''), 'Android', 'Sdk'))
+    elif sys.platform == 'darwin':
+        roots.append(os.path.expanduser('~/Library/Android/sdk'))
+    else:
+        roots.append(os.path.expanduser('~/Android/Sdk'))
+    for root in roots:
+        if root and os.path.isfile(os.path.join(root, 'platform-tools', exe)):
+            return os.path.join(root, 'platform-tools', exe)
+    return None
+
+
+def adb_ready_serials(adb_path, timeout=15):
+    """The serials `adb devices` lists as ready ("device"), or None when adb does not answer."""
+    import subprocess
+    try:
+        completed = subprocess.run([adb_path, 'devices'], capture_output=True, text=True, timeout=timeout,
+                                   stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    serials = []
+    for line in completed.stdout.splitlines()[1:]:
+        serial, _, state = line.partition('\t')
+        if serial.strip() and state.strip() == 'device':
+            serials.append(serial.strip())
+    return serials
+
+
+def attached_adb_params(device_id):
+    """The params of an adb:SERIAL device that host_devices_config.json does not
+    hold but adb lists as ready on this machine (a USB phone on a CI runner),
+    or None."""
+    serial = device_id.split(':', 1)[1]
+    adb_path = find_adb()
+    if not serial or adb_path is None:
+        script_logger.log('DEVICE CONTROLLER: no adb found to look for', device_id, level='error')
+        return None
+    serials = adb_ready_serials(adb_path)
+    if not serials or serial not in serials:
+        script_logger.log('DEVICE CONTROLLER: adb devices does not list', serial, 'as ready:', serials, level='error')
+        return None
+    return {'type': 'adb', 'serial': serial, 'name': 'adb ' + serial, 'port': '',
+            # configure_adb evaluates adbPath as an expression: a string literal.
+            'adbPath': repr(adb_path),
+            'deviceId': device_id}
 
 
 def how_to_bind(slot):
@@ -383,7 +426,7 @@ class DeviceController:
                 return ResolvedDevice(slot, key, device_type, 'file', self.input_source, self.input_source)
             if slot in HOST_DEFAULT_SLOTS:
                 return self._host(slot)
-            raise Exception(
+            raise DeviceUnavailableError(
                 'DEVICE CONTROLLER: action needs slot {}, and the run bound nothing to it: '
                 'add {}=<device> when starting the script{}.'.format(
                     slot, slot,
@@ -399,11 +442,16 @@ class DeviceController:
         if device_type == 'python':
             return self._host(slot)
         params = self.get_device_params(value)
+        if params is None and value.startswith('adb:'):
+            # No controller registered it: a device adb lists under that
+            # serial (a phone on this machine's USB) is used as it is.
+            params = attached_adb_params(value)
         if params is None:
-            raise Exception(
-                'DEVICE CONTROLLER: slot {} is bound to {}, which {} no longer holds. Reconnect it '
+            raise DeviceUnavailableError(
+                'DEVICE CONTROLLER: slot {} is bound to {}, which {} no longer holds{}. Reconnect it '
                 'on the controller, or bind a different device ({}=<device>).'.format(
-                    slot, value, DEVICES_CONFIG_PATH, slot)
+                    slot, value, DEVICES_CONFIG_PATH,
+                    ", and which `adb devices` does not list as ready" if value.startswith('adb:') else '', slot)
             )
         params = dict(params)
         params.setdefault('deviceId', value)
@@ -527,13 +575,13 @@ class DeviceController:
         """Raises when a v22-style call needs a device of a type the run did not bind."""
         slot = 'desktop0' if device_type == 'kvm' else 'phone0'
         if self.device_selection:
-            raise Exception(
+            raise DeviceUnavailableError(
                 'DEVICE CONTROLLER: this script has actions that require a {} device, and the run '
                 "was started with device '{}', but no configuration for that device exists in {}, "
                 'or it is not a {} device. Reconnect it on the controller, or bind a different '
                 'device ({}=<device>).'.format(device_type, self.device_selection, DEVICES_CONFIG_PATH, device_type, slot)
             )
-        raise Exception(
+        raise DeviceUnavailableError(
             'DEVICE CONTROLLER: this script has actions that require a {} device, but the run bound '
             'none: add {}=<device> when starting the script.'.format(device_type, slot)
         )
@@ -547,7 +595,7 @@ class DeviceController:
         """
         params = self.get_device_params(device_id)
         if params is None:
-            raise Exception(
+            raise DeviceUnavailableError(
                 "DEVICE CONTROLLER: device '{}' was requested for a {} action, but no "
                 'configuration for it exists in {}. Reconnect it on the controller, or '
                 'pick a different device.'.format(device_id, device_type, DEVICES_CONFIG_PATH)
@@ -601,9 +649,11 @@ class DeviceController:
                 cancel_check=self.cancel_check
             )
         elif device_type == 'ios':
+            require_device_extra('ios')
             from ScriptEngine.managers.ios_device_manager import IOSDeviceManager
             manager = IOSDeviceManager(self.default_props.copy(), params, resolved.input_source)
         elif device_type == 'kvm':
+            require_device_extra('kvm')
             from ScriptEngine.managers.pikvm_device_manager import PiKVMDeviceManager
             password = self.secrets_manager.get_secret(params['passwordName'])
             manager = PiKVMDeviceManager(params['ip'], params['username'], password, resolved.input_source)
@@ -699,12 +749,19 @@ class DeviceController:
     @staticmethod
     def get_device_params(device_key):
         params = None
-        with open(DEVICES_CONFIG_PATH, 'r') as devices_config_file:
-            devices_config = json.load(devices_config_file)
-            if device_key in devices_config:
-                params = devices_config[device_key]
-            else:
-                script_logger.log('DEVICE CONTROLLER: device config for ', device_key, ' not found! ', level='error')
+        try:
+            with open(DEVICES_CONFIG_PATH, 'r') as devices_config_file:
+                devices_config = json.load(devices_config_file)
+        except FileNotFoundError:
+            # No controller has registered a device on this machine (a bare
+            # `screenplan run`): every configured device is unknown.
+            script_logger.log('DEVICE CONTROLLER: no device config at', DEVICES_CONFIG_PATH,
+                              '- device', device_key, 'is unknown', level='error')
+            return None
+        if device_key in devices_config:
+            params = devices_config[device_key]
+        else:
+            script_logger.log('DEVICE CONTROLLER: device config for ', device_key, ' not found! ', level='error')
         script_logger.log('DEVICE CONTROLLER: loading args', params, level='debug')
         return params
     
@@ -718,6 +775,7 @@ class DeviceController:
         # device key is still sent so the controller's per-device lock serializes
         # them, but it names no configured device and nothing here looks it up.
         if device_action in IOS_SETUP_ACTIONS:
+            require_device_extra('ios')
             from ScriptEngine.helpers.ios_setup_helper import run_setup_action
             return {
                 "data": run_setup_action(device_action, inputs[3] if len(inputs) > 3 else None)

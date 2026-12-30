@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """A stand-in for a PiKVM, at pikvm_lib's seams: the PiKVM client and the
 websocket the manager opens to keep kvmd's streamer running.
 
