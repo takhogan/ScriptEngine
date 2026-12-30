@@ -23,7 +23,11 @@ program reads them, so the move has this one read and delete them:
 
 ``set``, ``get`` and ``delete`` stay for older callers. The controller now
 stores device passwords through ``script_manager secrets`` instead, so the
-program that reads them in a run is the one that wrote them.
+program that reads them in a run is the one that wrote them. In the macOS
+bundle every other program (``device_controller``, which reads a PiKVM's
+password when it connects) asks its sibling ``script_manager secrets get``
+for one, so a single program creates and reads every item and the keychain
+never asks.
 """
 import json
 import os
@@ -61,6 +65,10 @@ class DeviceSecretsManager:
             return False
 
     def get_secret(self, key: str) -> Optional[str]:
+        sibling = keychain_program()
+        if sibling is not None:
+            value = self._sibling_get(sibling, key)
+            return value if value is not None else self.legacy_get(key)
         try:
             value, _where = self.store.lookup(key)
         except Exception as e:
@@ -77,6 +85,22 @@ class DeviceSecretsManager:
         except Exception as e:
             print('device_secrets_manager: could not delete {}: {}'.format(key, e), file=sys.stderr)
         return self.legacy_delete(key) or deleted
+
+    def _sibling_get(self, sibling, key):
+        import subprocess
+        environ = dict(self.environ)
+        environ[secrets_store.NAMESPACE_ENV] = self.store.namespace.name
+        try:
+            completed = subprocess.run([sibling, 'secrets', 'get', key], capture_output=True, text=True,
+                                       env=environ, timeout=60)
+        except (OSError, subprocess.SubprocessError) as e:
+            print('device_secrets_manager: script_manager did not answer for {}: {}'.format(key, type(e).__name__),
+                  file=sys.stderr)
+            return None
+        if completed.returncode != 0:
+            return None
+        value = completed.stdout
+        return value[:-1] if value.endswith('\n') else value
 
     # Phase 0's items, in this process.
     def legacy_get(self, key: str) -> Optional[str]:
@@ -113,6 +137,20 @@ class DeviceSecretsManager:
             except Exception as e:
                 return {"success": False, "command": command, "error": str(e)}
         return {"success": False, "error": "Invalid command or missing arguments", "command": command}
+
+
+def keychain_program(frozen=None, platform=None, executable=None):
+    """The sibling script_manager in the macOS bundle when this program is
+    another one (device_controller...), else None: read in this process."""
+    frozen = getattr(sys, 'frozen', False) if frozen is None else frozen
+    platform = sys.platform if platform is None else platform
+    executable = sys.executable if executable is None else executable
+    if not frozen or platform != 'darwin':
+        return None
+    sibling = os.path.join(os.path.dirname(os.path.abspath(executable)), 'script_manager')
+    if not os.path.isfile(sibling) or os.path.realpath(sibling) == os.path.realpath(executable):
+        return None
+    return sibling
 
 
 if __name__ == "__main__":

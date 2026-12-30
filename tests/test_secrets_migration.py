@@ -443,3 +443,32 @@ def test_the_real_keychain_moves_phase_0_items(tmp_path):
     names = ['e2-test-%s-%d_password' % (tag, i) for i in range(2)]
     assert outcome == {'listed': names, 'moved': names, 'deleted': names, 'failed': [],
                        'new': ['value 0', 'value 1'], 'old': [None, None]}
+
+
+def test_other_bundle_programs_on_macos_read_device_passwords_through_script_manager(tmp_path, monkeypatch):
+    from ScriptEngine.managers import device_secrets_manager as module
+    bundle = tmp_path / 'ScriptEngine'
+    bundle.mkdir()
+    for name in ('script_manager', 'device_controller'):
+        (bundle / name).write_text('')
+    sibling = module.keychain_program(frozen=True, platform='darwin', executable=str(bundle / 'device_controller'))
+    assert sibling == str(bundle / 'script_manager')
+    assert module.keychain_program(frozen=True, platform='darwin', executable=str(bundle / 'script_manager')) is None
+    assert module.keychain_program(frozen=True, platform='win32', executable=str(bundle / 'device_controller')) is None
+    assert module.keychain_program(frozen=False, platform='darwin', executable=str(bundle / 'device_controller')) is None
+
+    calls = []
+
+    def run(argv, env=None, **kwargs):
+        calls.append((argv, env[secrets_store.NAMESPACE_ENV]))
+        found = argv[-1] == 'pikvm:1_password'
+        return SimpleNamespace(returncode=0 if found else 1, stdout='pw\n' if found else '', stderr='')
+
+    monkeypatch.setattr(module, 'keychain_program', lambda: sibling)
+    monkeypatch.setattr(subprocess, 'run', run)
+    keychain = MemoryKeychain()
+    keychain.set(LEGACY_SERVICE, 'pikvm:2_password', 'old')
+    manager = DeviceSecretsManager(environ={'SCREENPLAN_SECRETS_NAMESPACE': 'screenplan'}, backend=keychain)
+    assert manager.get_secret('pikvm:1_password') == 'pw'
+    assert manager.get_secret('pikvm:2_password') == 'old'
+    assert calls[0] == ([sibling, 'secrets', 'get', 'pikvm:1_password'], 'screenplan:devices')
