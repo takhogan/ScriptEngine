@@ -7,11 +7,9 @@
 #     installed package, on Linux, macOS and Windows;
 #   - sim: `screenplan run` on the sim device, checking run-result.json;
 #   - extras: the iOS and PiKVM tests with their (GPL-3.0) extras installed;
-#   - pyinstaller: the controller's script_engine.spec still analyses.
+#   - pyinstaller: the controller's script_engine.spec still analyses;
+#   - action: actions/run on the sim device, from the built wheel (G3).
 # Nothing here publishes anything.
-#
-# Kept here because this needs moving to .github/workflows/ci.yml by someone
-# whose GitHub login may change workflows (git mv, commit, push).
 name: ci
 
 on:
@@ -54,7 +52,7 @@ jobs:
       - name: Build sdists and wheels
         run: |
           python -m pip install build twine
-          for project in screenplan-contracts screenplan-contracts-py ScriptEngine; do
+          for project in screenplan-contracts screenplan-contracts-py ScriptEngine ScriptEngine/pytest-screenplan; do
             python -m build --outdir dist "$project"
           done
           python -m twine check dist/*
@@ -67,15 +65,18 @@ jobs:
             echo "VENV_BIN=$RUNNER_TEMP/venv/bin" >> "$GITHUB_ENV"
           fi
           bin="$RUNNER_TEMP/venv/bin"; [ -d "$bin" ] || bin="$RUNNER_TEMP/venv/Scripts"
-          "$bin/python" -m pip install --find-links dist "screenplan[test]"
+          "$bin/python" -m pip install --find-links dist "screenplan[test]" pytest-screenplan
       - name: Device-free tests against the installed package
         run: |
           # A copy without the source tree, so the tests import the wheel.
           suite="$RUNNER_TEMP/suite"
           mkdir -p "$suite"
           cp -r ScriptEngine/tests ScriptEngine/examples ScriptEngine/setup ScriptEngine/pyproject.toml "$suite/"
+          mkdir -p "$suite/pytest-screenplan"
+          cp -r ScriptEngine/pytest-screenplan/tests "$suite/pytest-screenplan/"
           cd "$suite"
           "$VENV_BIN/python" -m pytest -q -rs -p no:cacheprovider
+          SCREENPLAN_EXAMPLE="$suite/examples/Example" "$VENV_BIN/python" -m pytest -q -rs -p no:cacheprovider pytest-screenplan/tests
       - name: screenplan run on the sim device
         run: |
           cd "$RUNNER_TEMP"
@@ -146,3 +147,56 @@ jobs:
           python -m pip install -r setup/venv_requirements.txt
       - name: PyInstaller build from the spec
         run: python -m PyInstaller --noconfirm --distpath "$RUNNER_TEMP/dist" --workpath "$RUNNER_TEMP/build" script_engine.spec
+
+  action:
+    name: actions/run on the sim device (ubuntu, py3.12)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build the wheels
+        run: |
+          for repo in screenplan-contracts screenplan-contracts-py; do
+            git clone --depth 1 --branch "$GITHUB_REF_NAME" "https://github.com/takhogan/$repo.git" "$RUNNER_TEMP/$repo" \
+              || git clone --depth 1 "https://github.com/takhogan/$repo.git" "$RUNNER_TEMP/$repo"
+          done
+          python -m pip install build
+          for project in "$RUNNER_TEMP/screenplan-contracts" "$RUNNER_TEMP/screenplan-contracts-py" .; do
+            python -m build --wheel --outdir wheels "$project"
+          done
+      - name: A passing run
+        id: passing
+        uses: ./actions/run
+        with:
+          script: examples/Example
+          devices: phone0=sim:examples/Example/sim
+          inputs-json: '{"greeting": "from the action"}'
+          wheel: wheels/screenplan-*.whl
+          python: python
+          artifact-name: sim-passing
+      - name: A screen the template is not on (noise, with the action's venv)
+        run: |
+          "$RUNNER_TEMP/screenplan-venv/bin/python" -c "import cv2, numpy as np; cv2.imwrite('noise.png', np.random.default_rng(99).integers(0, 255, (200, 120, 3), dtype=np.uint8))"
+      - name: A failing run, reported and not failing the job
+        id: failing
+        uses: ./actions/run
+        with:
+          script: examples/Example
+          devices: phone0=file:noise.png
+          wheel: wheels/screenplan-*.whl
+          python: python
+          artifact-name: sim-failing
+          fail-on-failure: 'false'
+      - name: Check the outputs
+        env:
+          PASSING_STATUS: ${{ steps.passing.outputs.status }}
+          PASSING_OUTPUTS: ${{ steps.passing.outputs.outputs }}
+          FAILING_STATUS: ${{ steps.failing.outputs.status }}
+          FAILING_CODE: ${{ steps.failing.outputs.exit-code }}
+        run: |
+          test "$PASSING_STATUS" = passed
+          test "$PASSING_OUTPUTS" = '{"found": true, "greeting": "from the action"}'
+          test "$FAILING_STATUS" = failed
+          test "$FAILING_CODE" = 1
