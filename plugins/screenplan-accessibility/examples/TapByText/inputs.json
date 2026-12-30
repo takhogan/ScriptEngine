@@ -1,0 +1,12 @@
+[
+ [
+  "label",
+  "\"Connected devices\"",
+  true
+ ],
+ [
+  "expect",
+  "\"Pair new device\"",
+  true
+ ]
+]

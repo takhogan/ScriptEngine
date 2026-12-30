@@ -176,3 +176,35 @@ def test_a_click_macos_denies_input_to_ends_the_run_with_the_reason(device_execu
         executor.execute_action(action, {}, base_context, run_queue)
     assert logger.action_log.summary.startswith('input refused: macOS denied Accessibility')
     assert logger.action_log.status == 'ERROR'
+
+
+def test_a_click_on_a_plugin_match_lands_inside_its_box(device_executor, base_context, run_queue):
+    # A plugin action (an accessibility locator) answers its element as a
+    # detect-shaped match (screenplan.plugins.match_from_box); a click whose
+    # input is that match lands inside the element, as on a detect's match.
+    import numpy as np
+    from screenplan.plugins import match_from_box
+    executor, dc, _, logger = device_executor
+    calls = []
+    dc.actions["click"] = lambda x, y, btn: calls.append((x, y, btn))
+    match = match_from_box(np.zeros((200, 300, 3), dtype=np.uint8), 40, 100, 50, 20)
+    for _ in range(10):
+        action = {
+            "actionName": "mouseInteractionAction",
+            "actionGroup": 2,
+            "actionData": {
+                "targetSystem": "phone0",
+                "sourceDetectTypeData": {"inputExpression": "element_match", "detectActionType": "floatingObject",
+                                         "positiveExamples": []},
+                "sourcePointList": [],
+                "mouseActionType": "click",
+                "clickCount": 1,
+                "betweenClickDelay": False,
+                "randomVariableTypeData": {},
+                "mouseButton": "left",
+            },
+        }
+        _, status, _, _, _, _ = executor.execute_action(action, {"element_match": match}, base_context, run_queue)
+        assert status == ScriptExecutionState.SUCCESS
+    assert len(calls) == 10
+    assert all(40 <= x < 90 and 100 <= y < 120 for x, y, _ in calls), calls

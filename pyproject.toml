@@ -74,6 +74,7 @@ test = ["pytest>=7"]
 # Plugin actions (docs/plugins.md), each its own distribution under plugins/,
 # so the base install does not grow. None is published yet.
 http = ["screenplan-http>=0.1"]
+accessibility = ["screenplan-accessibility[android,windows]>=0.1"]
 
 [project.scripts]
 screenplan = "ScriptEngine.cli:entry_point"

@@ -165,3 +165,4 @@ A plugin should still never log a secret or return one.
 | plugin | distribution | what |
 |---|---|---|
 | `httpRequest` | `plugins/screenplan-http` (`screenplan[http]`) | an HTTP API call: plugins/screenplan-http/README.md |
+| `accessibilityLocate` | `plugins/screenplan-accessibility` (`screenplan[accessibility]`) | an element of the accessibility tree (uiautomator2 on Android, UI Automation on Windows) as a detectObject match: plugins/screenplan-accessibility/README.md |
