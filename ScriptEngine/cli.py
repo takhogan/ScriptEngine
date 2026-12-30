@@ -123,13 +123,17 @@ def add_secrets_parser(commands):
         description='Print the value of one secret, looked up as a run looks it up: the keychain, '
                     'then SCREENPLAN_SECRET_<NAME>, then SCREENPLAN_SECRETS_DIR. Exit 1 when there is none.')
     get_parser.add_argument('name')
-    verbs.add_parser(
-        'migrate', help='move device passwords from the old "ScriptEngine" keyring items (prints JSON)',
-        description='Move the device passwords that controllers before E2 kept as keyring items of the '
+    migrate_parser = verbs.add_parser(
+        'migrate', help='copy device passwords from the old "ScriptEngine" keyring items (prints JSON)',
+        description='Copy the device passwords that controllers before E2 kept as keyring items of the '
                     'service "ScriptEngine" into this installation\'s devices namespace '
-                    '({namespace}:devices). Each is read back before the old item is deleted, and the old '
-                    'items are deleted only for the main controller (screenplan:devices). Prints names, '
-                    'never values.')
+                    '({namespace}:devices), each read back. The old items are kept, so a controller from '
+                    'before E2 still finds them; while they are there, `set` and `delete` in a devices '
+                    'namespace update or delete them too. Prints names, never values.')
+    migrate_parser.add_argument(
+        '--delete-old', action='store_true',
+        help='for a later release, not used yet: also delete each old item once its copy reads back the '
+             'same (the main controller\'s screenplan:devices only)')
 
 
 def read_secret_value(name, from_stdin):
@@ -172,9 +176,18 @@ def secrets_command(args):
                 raise UsageError('an empty value; nothing was stored')
             store.set(args.name, value)
             print('stored {} in {} ({})'.format(args.name, namespace.name, store.backend.name), file=sys.stderr)
+            if namespace.name.endswith(secrets_store.DEVICES_SUFFIX) and secrets_store.mirror_legacy(
+                    store.backend, args.name, value, reader=secrets_store.legacy_reader(store.backend)):
+                print('updated the old {} item of {} too'.format(secrets_store.LEGACY_SERVICE, args.name),
+                      file=sys.stderr)
             return 0
         if args.secrets_command == 'delete':
-            if store.delete(args.name):
+            mirrored = namespace.name.endswith(secrets_store.DEVICES_SUFFIX) and secrets_store.mirror_legacy(
+                store.backend, args.name, delete=True, reader=secrets_store.legacy_reader(store.backend))
+            if mirrored:
+                print('deleted the old {} item of {} too'.format(secrets_store.LEGACY_SERVICE, args.name),
+                      file=sys.stderr)
+            if store.delete(args.name) or mirrored:
                 print('deleted {} from {}'.format(args.name, namespace.name), file=sys.stderr)
                 return 0
             print('screenplan: {} is not in {}'.format(args.name, namespace.name), file=sys.stderr)
@@ -202,7 +215,8 @@ def secrets_command(args):
             return 0
         if args.secrets_command == 'migrate':
             target = secrets_store.devices_namespace(namespace.name)
-            outcome = secrets_store.migrate_legacy(store.backend, target, secrets_store.legacy_reader(store.backend))
+            outcome = secrets_store.migrate_legacy(store.backend, target, secrets_store.legacy_reader(store.backend),
+                                                   delete_old=args.delete_old)
             json.dump(outcome, sys.stdout, indent=2)
             sys.stdout.write('\n')
             return 0 if not outcome['failed'] else 1

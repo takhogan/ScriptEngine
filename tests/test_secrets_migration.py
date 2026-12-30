@@ -228,7 +228,7 @@ def test_device_passwords_with_no_keychain_come_from_the_directory(tmp_path):
 
 # --- the move from Phase 0's items ------------------------------------------------
 
-def test_the_move_copies_reads_back_and_deletes_only_for_the_main_controller():
+def test_the_move_copies_reads_back_and_keeps_the_old_items():
     keychain = MemoryKeychain()
     for name, value in (('a_password', 'one'), ('b_password', 'two'), ('c_password', 'three')):
         keychain.set(LEGACY_SERVICE, name, value)
@@ -236,18 +236,78 @@ def test_the_move_copies_reads_back_and_deletes_only_for_the_main_controller():
 
     extra = migrate_legacy(keychain, 'screenplan:0123456789abcdef:devices')
     assert extra['moved'] == ['a_password', 'b_password', 'c_password'] and extra['deletedOld'] == []
-    assert keychain.legacy_names() == ['a_password', 'b_password', 'c_password']
 
     main = migrate_legacy(keychain, 'screenplan:devices')
     assert main == {'namespace': 'screenplan:devices', 'moved': ['a_password', 'b_password'],
-                    'kept': ['c_password'], 'failed': [], 'deletedOld': ['a_password', 'b_password', 'c_password']}
+                    'kept': ['c_password'], 'failed': [], 'deletedOld': []}
     assert keychain.get('screenplan:devices', 'a_password') == 'one'
     assert keychain.get('screenplan:devices', 'c_password') == 'saved-again'
     assert keychain.items[('screenplan:devices', 'a_password')]['comment'] == 'moved from ScriptEngine'
-    assert keychain.legacy_names() == []
+    # Kept for a rollback to a controller from before E2.
+    assert keychain.legacy_names() == ['a_password', 'b_password', 'c_password']
     assert 'one' not in json.dumps(main) and 'two' not in json.dumps(main)
-    # Run again: nothing left to move.
+    # Every start-up runs it again: nothing new to copy.
     assert migrate_legacy(keychain, 'screenplan:devices')['moved'] == []
+
+
+def test_deleting_the_old_items_is_a_later_step_for_the_main_controller_only():
+    keychain = MemoryKeychain()
+    keychain.set(LEGACY_SERVICE, 'a_password', 'one')
+    extra = migrate_legacy(keychain, 'screenplan:0123456789abcdef:devices', delete_old=True)
+    assert extra['deletedOld'] == [] and keychain.legacy_names() == ['a_password']
+    main = migrate_legacy(keychain, 'screenplan:devices', delete_old=True)
+    assert main['moved'] == ['a_password'] and main['deletedOld'] == ['a_password']
+    assert keychain.legacy_names() == [] and keychain.get('screenplan:devices', 'a_password') == 'one'
+
+
+def test_a_password_changed_or_deleted_after_the_move_keeps_the_old_item_current():
+    keychain = MemoryKeychain()
+    keychain.set(LEGACY_SERVICE, 'a_password', 'one')
+    keychain.set(LEGACY_SERVICE, 'b_password', 'two')
+    migrate_legacy(keychain, 'screenplan:devices')
+    manager = DeviceSecretsManager(environ={'SCREENPLAN_SECRETS_NAMESPACE': 'screenplan'}, backend=keychain)
+    assert manager.set_secret('a_password', 'changed')
+    assert keychain.get('screenplan:devices', 'a_password') == 'changed'
+    assert keychain.legacy_get('a_password') == 'changed'
+    assert manager.delete_secret('b_password')
+    assert keychain.legacy_names() == ['a_password'] and keychain.get('screenplan:devices', 'b_password') is None
+    # A device added after E2 gets no old item.
+    assert manager.set_secret('new_password', 'x') and keychain.legacy_names() == ['a_password']
+    assert secrets_store.mirror_legacy(keychain, 'new_password', 'y') is False
+    assert secrets_store.mirror_legacy(NoKeychain('none'), 'a_password', 'z') is False
+
+
+def test_each_os_updates_an_old_item_in_keyrings_own_layout():
+    mac = FakeMac([mac_row('ScriptEngine', 'a_password', value='one')])
+    assert mac.legacy_set('a_password', 'two') and mac.legacy_get('a_password') == 'two'
+    assert mac.legacy_set('missing', 'x') is False and ('ScriptEngine', 'missing') not in mac.store
+
+    written = []
+
+    class Win(FakeWindows):
+        def _write(self, target, username, raw, comment, persist):
+            written.append((target, username, persist))
+            self.credentials[target] = (username, raw.decode('utf-8'), comment)
+
+    win = Win()
+    win.credentials['ScriptEngine'] = ('a_password', 'one', None)
+    win.credentials['b_password@ScriptEngine'] = ('b_password', 'two', None)
+    assert win.legacy_set('a_password', 'A') and win.legacy_set('b_password', 'B')
+    assert not win.legacy_set('c_password', 'C')
+    assert written == [('ScriptEngine', 'a_password', WindowsCredentials.CRED_PERSIST_ENTERPRISE),
+                       ('b_password@ScriptEngine', 'b_password', WindowsCredentials.CRED_PERSIST_ENTERPRISE)]
+    assert win.legacy_get('a_password') == 'A' and win.legacy_get('b_password') == 'B'
+
+    collection = FakeCollection()
+    collection.create_item('keyring', {'service': LEGACY_SERVICE, 'username': 'a_password'}, b'one')
+
+    def set_secret(self, value):
+        self.secret = value
+
+    FakeItem.set_secret = set_secret
+    backend = secret_service(collection)
+    assert backend.legacy_set('a_password', 'two') and backend.legacy_get('a_password') == 'two'
+    assert backend.legacy_set('b_password', 'x') is False
 
 
 class ForgetfulKeychain(MemoryKeychain):
@@ -298,16 +358,26 @@ def test_macos_bundle_reads_the_old_items_through_the_program_that_made_them(tmp
 
     calls = []
 
-    def run(argv, **kwargs):
-        calls.append(argv[1:])
-        answers = {'legacy-get': {'success': True, 'value': 'one'}, 'legacy-delete': {'success': True}}
+    def run(argv, input=None, **kwargs):
+        calls.append((argv[1:], input))
+        answers = {'legacy-get': {'success': True, 'value': 'one'}, 'legacy-delete': {'success': True},
+                   'legacy-set': {'success': True}}
         return SimpleNamespace(returncode=0, stdout=json.dumps(answers[argv[1]]) + '\n', stderr='')
 
     backend.set(LEGACY_SERVICE, 'a_password', 'unused: read through the sibling')
-    outcome = migrate_legacy(backend, 'screenplan:devices', reader=SiblingLegacyReader('/b/dsm', run=run))
-    assert outcome['moved'] == ['a_password'] and outcome['deletedOld'] == ['a_password']
-    assert calls == [['legacy-get', 'a_password'], ['legacy-delete', 'a_password']]
+    sibling = SiblingLegacyReader('/b/dsm', run=run)
+    outcome = migrate_legacy(backend, 'screenplan:devices', reader=sibling)
+    assert outcome['moved'] == ['a_password'] and outcome['deletedOld'] == []
+    assert calls == [(['legacy-get', 'a_password'], None)]
     assert backend.get('screenplan:devices', 'a_password') == 'one'
+    # While the old item is kept, its creator updates and deletes it; the value goes on stdin.
+    assert secrets_store.mirror_legacy(backend, 'a_password', 'changed', reader=sibling)
+    assert calls[-1] == (['legacy-set', 'a_password'], 'changed')
+    assert secrets_store.mirror_legacy(backend, 'a_password', delete=True, reader=sibling)
+    assert calls[-1] == (['legacy-delete', 'a_password'], None)
+    calls.clear()
+    migrate_legacy(backend, 'screenplan:devices', reader=sibling, delete_old=True)
+    assert calls[-1] == (['legacy-delete', 'a_password'], None)
 
 
 # --- the controller's provider: this host first, then the account -----------------
@@ -392,7 +462,7 @@ REAL_MIGRATION_SCRIPT = r'''
 import json, sys, uuid
 import keyring
 from ScriptEngine.secrets_store import (KeychainUnavailable, LEGACY_SERVICE, keychain_backend, legacy_reader,
-                                        migrate_legacy)
+                                        migrate_legacy, mirror_legacy)
 names = ['e2-test-%s-%d_password' % (sys.argv[1], i) for i in range(2)]
 target = 'screenplan:test:%s:devices' % sys.argv[1]
 backend = keychain_backend({})
@@ -406,10 +476,13 @@ try:
     for i, name in enumerate(names):
         keyring.set_password(LEGACY_SERVICE, name, 'value %d' % i)
     listed = [n for n in backend.legacy_names() if n in names]
-    outcome = migrate_legacy(backend, target, legacy_reader(backend), delete_old=True, names=names)
+    outcome = migrate_legacy(backend, target, legacy_reader(backend), names=names)
+    kept = [keyring.get_password(LEGACY_SERVICE, n) for n in names]
+    changed = mirror_legacy(backend, names[0], 'changed', reader=legacy_reader(backend))
+    deleted = mirror_legacy(backend, names[1], delete=True, reader=legacy_reader(backend))
     print(json.dumps({
         'listed': listed, 'moved': outcome['moved'], 'deleted': outcome['deletedOld'], 'failed': outcome['failed'],
-        'new': [backend.get(target, n) for n in names],
+        'new': [backend.get(target, n) for n in names], 'kept': kept, 'mirrored': [changed, deleted],
         'old': [keyring.get_password(LEGACY_SERVICE, n) for n in names],
     }))
 finally:
@@ -422,7 +495,7 @@ finally:
 '''
 
 
-def test_the_real_keychain_moves_phase_0_items(tmp_path):
+def test_the_real_keychain_copies_phase_0_items_and_keeps_them_current(tmp_path):
     from test_secrets_store import real_keychain_prefix
     prefix = real_keychain_prefix()
     if prefix is None:
@@ -441,8 +514,9 @@ def test_the_real_keychain_moves_phase_0_items(tmp_path):
     assert completed.returncode == 0, completed.stderr[-3000:]
     outcome = json.loads(completed.stdout.strip().splitlines()[-1])
     names = ['e2-test-%s-%d_password' % (tag, i) for i in range(2)]
-    assert outcome == {'listed': names, 'moved': names, 'deleted': names, 'failed': [],
-                       'new': ['value 0', 'value 1'], 'old': [None, None]}
+    assert outcome == {'listed': names, 'moved': names, 'deleted': [], 'failed': [],
+                       'new': ['value 0', 'value 1'], 'kept': ['value 0', 'value 1'], 'mirrored': [True, True],
+                       'old': ['changed', None]}
 
 
 def test_other_bundle_programs_on_macos_read_device_passwords_through_script_manager(tmp_path, monkeypatch):
@@ -478,3 +552,10 @@ def test_export_answers_json_for_the_controller():
     env = {'SCREENPLAN_SECRETS_NAMESPACE': 'screenplan:venv:' + '0' * 16, 'SCREENPLAN_KEYCHAIN': 'none'}
     refused = run_module('ScriptEngine.script_manager', 'secrets', 'export', '--to-controller', '--json', env=env)
     assert refused.returncode == 3 and refused.stdout == ''
+
+
+def test_the_cli_keeps_the_old_items_and_offers_delete_old_for_later():
+    help_text = run_module('ScriptEngine.cli', 'secrets', 'migrate', '--help').stdout
+    assert '--delete-old' in help_text and 'later release' in help_text
+    refused = run_module('ScriptEngine.cli', 'secrets', 'migrate', '--delete-old', env={'SCREENPLAN_KEYCHAIN': 'none'})
+    assert refused.returncode == 3

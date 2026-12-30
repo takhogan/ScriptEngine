@@ -9,9 +9,11 @@ them in-process (DeviceController); the lookup also reads
 ``SCREENPLAN_SECRET_<NAME>`` and ``$SCREENPLAN_SECRETS_DIR``, for a host with
 no keychain.
 
-Before E2 they were keyring items of the service "ScriptEngine". Until the
-controller has moved them (``screenplan secrets migrate``), get_secret falls
-back to the old item, read only.
+Before E2 they were keyring items of the service "ScriptEngine". The
+controller copies them (``screenplan secrets migrate``) and keeps them, so a
+rollback to a controller from before E2 still finds them; until the copy,
+get_secret falls back to the old item. While an old item is there, storing or
+deleting its password updates or deletes it too.
 
 As a program, this is the bundle's ``device_secrets_manager``, the program
 that created those old items. On macOS the keychain asks before any other
@@ -19,6 +21,7 @@ program reads them, so the move has this one read and delete them:
 
     device_secrets_manager legacy-get NAME      {"success", "value"}
     device_secrets_manager legacy-delete NAME   {"success"}
+    device_secrets_manager legacy-set NAME      {"success"}, the value on stdin
     device_secrets_manager legacy-list          {"success", "names"}
 
 ``set``, ``get`` and ``delete`` stay for older callers. The controller now
@@ -59,6 +62,7 @@ class DeviceSecretsManager:
     def set_secret(self, key: str, value: str) -> bool:
         try:
             self.store.set(key, value)
+            secrets_store.mirror_legacy(self.store.backend, key, value)
             return True
         except Exception as e:
             print('device_secrets_manager: could not store {}: {}'.format(key, e), file=sys.stderr)
@@ -118,6 +122,12 @@ class DeviceSecretsManager:
     def legacy_names(self):
         return self.store.backend.legacy_names()
 
+    def legacy_set(self, key: str, value: str) -> bool:
+        try:
+            return bool(self.store.backend.legacy_set(key, value))
+        except Exception:
+            return False
+
     def parse_command(self, command: str, *args) -> Dict[str, Any]:
         if command == "set" and len(args) == 2:
             return {"success": self.set_secret(args[0], args[1]), "command": "set", "key": args[0]}
@@ -131,6 +141,11 @@ class DeviceSecretsManager:
             return {"success": value is not None, "command": command, "key": args[0], "value": value}
         if command == "legacy-delete" and len(args) == 1:
             return {"success": self.legacy_delete(args[0]), "command": command, "key": args[0]}
+        if command == "legacy-set" and len(args) == 1:
+            value = sys.stdin.read() if sys.stdin is not None else ''
+            if not value:
+                return {"success": False, "command": command, "key": args[0], "error": "no value on stdin"}
+            return {"success": self.legacy_set(args[0], value), "command": command, "key": args[0]}
         if command == "legacy-list" and not args:
             try:
                 return {"success": True, "command": command, "names": self.legacy_names()}

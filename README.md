@@ -197,11 +197,14 @@ macOS one program creates and reads every item and the keychain never asks.
 Device passwords (a PiKVM's) are kept beside them in `{namespace}:devices`
 (`screenplan:devices`), out of a script's reach. Controllers before E2 kept
 them as keyring items of the service `ScriptEngine`;
-`script_manager secrets migrate` moves them (each read back before the old
-item is deleted, and old items deleted only by the main controller), and
-until then a run reads the old item. In the macOS bundle the old items are
-read and deleted through `device_secrets_manager`, the program that created
-them, so the move asks nothing either.
+`script_manager secrets migrate` copies them (each read back before it
+counts), and until then a run reads the old item. The old items are kept, so a
+controller from before E2 still finds them after a rollback: a password set or
+deleted afterwards is set or deleted in the old item too, while it exists.
+`migrate --delete-old` deletes them after the read-back; it is for a later
+release and nothing calls it yet. In the macOS bundle the old items are read,
+updated and deleted through `device_secrets_manager`, the program that created
+them, so none of this asks anything.
 
 #### `run-result.json` and exit codes
 
