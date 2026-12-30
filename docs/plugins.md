@@ -134,7 +134,7 @@ the exit code is 2. The message names the plugin and says how to allow it.
 ## Listing what a host has
 
 - `screenplan plugins list [--json] [--allow-plugin NAME]` lists the plugins.
-- The agent tool `list-plugins` (`screenplan-agent-tools list-plugins`, with `{"allowed": [...]}` or `{"allowed": "*"}` on stdin) answers screenplan-contracts' plugin-list.schema.json.
+- The agent tool `list-plugins` (`screenplan-agent-tools list-plugins --request R.json --output O.json`) answers screenplan-contracts' plugin-list.schema.json. The request may hold `{"allowed": [...]}` or `{"allowed": "*"}`; with no `allowed`, the environment's allowlist is used.
 - The controller serves the same list at `GET /api/plugins`. The studio's editor reads it to fill the plugin dropdown and the forms.
 
 Every installed plugin is listed. For the ones not allowed, the list gives

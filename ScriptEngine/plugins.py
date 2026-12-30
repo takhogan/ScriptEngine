@@ -418,6 +418,14 @@ def render_template(text, evaluate):
     return ''.join(out)
 
 
+def _accepts_text(schema):
+    kinds = schema.get('type')
+    kinds = [kinds] if isinstance(kinds, str) else list(kinds or [])
+    if any(isinstance(option, str) for option in schema.get('enum') or []):
+        return True
+    return not kinds or 'string' in kinds
+
+
 def _input_mode(schema):
     return schema.get('x-screenplan-input') or 'literal'
 
@@ -442,6 +450,10 @@ def prepare_params(schema, params, evaluate, unwrap):
                 continue
         elif mode == 'template' and isinstance(value, str):
             value = render_template(value, lambda expression: unwrap(evaluate(expression)))
+        elif mode == 'literal' and value == '' and not _accepts_text(prop) and name not in (schema.get('required') or []):
+            # An optional number, flag, object or list the editor's form left
+            # empty: unset, so the schema's default applies.
+            continue
         prepared[name] = _coerce(prop, value)
     for name, prop in properties.items():
         if name not in prepared and isinstance(prop, dict) and 'default' in prop:

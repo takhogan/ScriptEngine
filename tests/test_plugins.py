@@ -184,6 +184,18 @@ def test_prepare_params_templates_expressions_defaults_and_coercion():
                         'retries': 3, 'verify': False, 'headers': {'Accept': 'application/json'}}
 
 
+def test_an_empty_optional_non_text_field_is_unset():
+    # The editor's form holds '' for a number, flag or JSON field left empty.
+    schema = {'type': 'object', 'required': ['count'], 'properties': {
+        'timeout': {'type': 'number', 'default': 30}, 'retries': {'type': 'integer'},
+        'headers': {'type': 'object'}, 'count': {'type': 'integer'}, 'note': {'type': 'string'}}}
+    prepared = plugins.prepare_params(schema, {'timeout': '', 'retries': '', 'headers': '', 'count': '', 'note': ''},
+                                      lambda e: e, lambda v: v)
+    assert prepared == {'timeout': 30, 'count': '', 'note': ''}
+    with pytest.raises(plugins.PluginActionError):
+        plugins.validate_params(schema, prepared, 'echo')
+
+
 def test_params_that_do_not_fit_the_schema_are_refused():
     schema = {'type': 'object', 'properties': {'count': {'type': 'integer', 'minimum': 0}}, 'required': ['count']}
     with pytest.raises(plugins.PluginActionError) as raised:
