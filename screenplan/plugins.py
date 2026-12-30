@@ -148,10 +148,14 @@ class PluginContext:
       replace it with ``***``.
     * ``redact(value)``: ``value`` (a str, or a dict/list of them) with every
       secret read so far replaced.
+    * ``mark_secret(value)``: treats ``value``, something made from a secret
+      (a base64 token, the secret as it appears in a URL), as a secret too.
     * ``log(*parts, level='info')``: a line in the run's log, redacted.
     * ``add_file(name, text)``: a text file among the action's log files, redacted.
     * ``variables``: the script's variables (read them; set them through ActionResult).
     * ``eval(expression)``: a Python expression against the script's variables.
+    * ``render(text)``: text with each ``{expression}`` replaced by its value, as
+      a template param is (for templates inside an object param).
     * ``run_folder``, ``script_name``, ``script_folder``, ``timeout_seconds``
       (until the run's end time, or None).
     """

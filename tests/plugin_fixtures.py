@@ -59,7 +59,8 @@ FAKE_PLUGIN_MODULE = textwrap.dedent('''
             context.log('read the secret', value)
             context.add_file('note.txt', 'value=' + value)
             message = action_data.get('message') or ''
-            return ActionResult(output=len(value), fields={'echo': value, 'message': message},
+            return ActionResult(output=len(value), variables={'echoed': 'key=' + value},
+                                fields={'echo': value, 'message': message},
                                 summary='secret {} has {} characters'.format(value, len(value)))
 
 

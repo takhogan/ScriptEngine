@@ -351,7 +351,7 @@ def test_secrets_never_reach_logs_or_results(tmp_path):
     script = tmp_path / 'scripts' / 'Secretive'
     write_script(script, [plugin_action(1, 'secretive', {'secretName': 'api-token', 'message': 'm'},
                                         output_var='length', children=[2]),
-                          assignment(2, 'n', 'length')], outputs=['n'])
+                          assignment(2, 'n', 'length')], outputs=['n', 'echoed'])
     secret = 'tok-Zq9-very-secret'
     completed = run_cli(tmp_path, script, '--allow-plugin', 'secretive', '--log-level', 'debug',
                         env_extra={plugins.PLUGIN_PATH_ENV: str(folder), 'SCREENPLAN_SECRET_API_TOKEN': secret,
@@ -360,6 +360,8 @@ def test_secrets_never_reach_logs_or_results(tmp_path):
     result = result_of(completed)
     assert result['status'] == 'passed', completed.stderr[-3000:]
     assert result['outputs']['n']['value'] == len(secret)
+    # A secret a plugin hands back never reaches the script's variables.
+    assert result['outputs']['echoed']['value'] == 'key=***'
     assert secret not in completed.stdout and secret not in completed.stderr
     leaked = [str(path) for path in Path(result['runFolder']).rglob('*') if path.is_file()
               and secret.encode() in path.read_bytes()]

@@ -59,8 +59,8 @@ against the schema (JSON Schema draft 2020-12).
 The context (`screenplan.plugins.PluginContext`) offers:
 
 - `variables`, which can be read;
-- `eval(expression)`;
-- `get_secret(name)`;
+- `eval(expression)`, and `render(text)` for a template inside an object param;
+- `get_secret(name)`, and `mark_secret(value)` for something made from a secret (an encoded token);
 - `device(target)` returns a `PluginDevice`, with `kind`, `serial`, `width`, `height`, `screenshot()` and `manager`;
 - `log(...)`;
 - `add_file(name, text)`, which writes a file into the run folder;
@@ -155,6 +155,13 @@ the getSecret action uses:
 2. The value is read through `providers.secrets_provider(attached).get_secret(name)`. That is the controller when the engine runs attached to it, and otherwise the local store or the `SCREENPLAN_SECRET_*` variables. If the value is not found, it raises `providers.SecretUnavailable`.
 
 Every secret value a plugin reads is replaced by `***` in the action log, the
-summary, the result fields and the files the plugin adds. That covers a value
-a script passes in from getSecret as well. A plugin should still never log a
-secret or return one.
+summary, the result fields, the files the plugin adds, and the output and
+variables it hands the script. So an API that echoes its key back gives the
+script `***`. That covers a value a script passes in from getSecret as well.
+A plugin should still never log a secret or return one.
+
+## The plugins
+
+| plugin | distribution | what |
+|---|---|---|
+| `httpRequest` | `plugins/screenplan-http` (`screenplan[http]`) | an HTTP API call: plugins/screenplan-http/README.md |

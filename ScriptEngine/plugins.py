@@ -622,6 +622,16 @@ class EnginePluginContext(PluginContext):
         from ScriptEngine.common.script_engine_utils import state_eval
         return state_eval(expression, {}, self._state)
 
+    def mark_secret(self, value):
+        """Treats `value`, something made from a secret (an encoded token), as a secret: it is redacted too."""
+        if value:
+            self.redact.add(str(value))
+        return value
+
+    def render(self, text):
+        """`text` with each {expression} replaced by its value, as a template param is."""
+        return render_template(str(text), lambda expression: self.unwrap(self.eval(expression)))
+
     def unwrap(self, value):
         """A SecureSecret from the state as its value, remembered for redaction."""
         get_value = getattr(value, 'get_value', None)
@@ -747,11 +757,13 @@ def run_plugin_action(action, state, context, run_queue, device_controller=None,
     script_logger.log('{}: running plugin {} ({})'.format(label, name, info.describe() if info else ''), level='info')
     result = _as_result(name, plugin.run(params, plugin_context))
 
+    # A secret the plugin read never reaches the script's variables (and so no
+    # log of them): an API that echoes its key back gets *** in its place.
     output_var = (action_data.get('outputVarName') or '').strip()
     if output_var and result.output is not None:
-        state[output_var] = result.output
+        state[output_var] = redact(result.output)
     for variable, value in (result.variables or {}).items():
-        state[variable] = value
+        state[variable] = redact(value)
     status = ScriptExecutionState.SUCCESS if result.status == SUCCESS else ScriptExecutionState.FAILURE
     summary = redact(result.summary or 'plugin {} {}'.format(name, 'succeeded' if result.succeeded else 'failed'))
     script_logger.get_action_log().set_summary(summary)
