@@ -216,6 +216,10 @@ def parse_script_file(
     with action_rows_file_obj as action_rows_file:
         action_rows = _load_json(action_rows_file)
     script_logger.log(script_to_string(script_name, action_rows), level='info')
+    # A pluginAction whose plugin is not installed or not allowed here: the
+    # script fails to load, naming the plugin, before any action runs.
+    from ScriptEngine.plugins import check_script_plugins
+    check_script_plugins(script_name, action_rows)
     for action_row in action_rows:
         for action in action_row["actions"]:
             _walk_action_assets(action, dir_path, script_zip, script_path_in_zip)

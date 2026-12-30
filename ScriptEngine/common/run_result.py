@@ -66,6 +66,7 @@ ERROR_CODES = (
     'DEVICE_UNAVAILABLE',  # a slot unbound, a device unknown or not answering
     'SCRIPT_NOT_FOUND',    # no script folder where the run looked
     'INPUT_INVALID',       # inputs or device bindings that cannot be used
+    'PLUGIN_UNAVAILABLE',  # a pluginAction's plugin is not installed, or not allowed, here
     'ENGINE_ERROR',        # anything else that stopped the run
 )
 
@@ -120,6 +121,9 @@ def classify_exception(error):
     message = str(error) or type(error).__name__
     if isinstance(error, DeviceBindingError):
         return 'INPUT_INVALID', message
+    from ScriptEngine.plugins import PluginUnavailableError
+    if isinstance(error, PluginUnavailableError):
+        return 'PLUGIN_UNAVAILABLE', message
     if isinstance(error, (DeviceUnavailableError, ScreenshotFailureLimitError)):
         return 'DEVICE_UNAVAILABLE', message
     try:
@@ -154,7 +158,7 @@ def build_run_result(run_record, run_folder, outputs):
             code = 'SCRIPT_NOT_FOUND'
         status = ERROR
         error_doc = {'code': code, 'message': message, 'action': run_record.get('error_action')}
-        if code in ('INPUT_INVALID', 'SCRIPT_NOT_FOUND'):
+        if code in ('INPUT_INVALID', 'SCRIPT_NOT_FOUND', 'PLUGIN_UNAVAILABLE'):
             exit_code = INVALID_INVOCATION_EXIT_CODE
         elif code == 'DEVICE_UNAVAILABLE':
             exit_code = DEVICE_UNAVAILABLE_EXIT_CODE

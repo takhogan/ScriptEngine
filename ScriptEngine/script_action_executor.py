@@ -65,6 +65,13 @@ class ScriptActionExecutor:
         return action, ScriptExecutionState.FAILURE, state, context, run_queue, []
 
     def _execute_action(self, action, state, context, run_queue, lazy_eval=False) -> Tuple[Dict, ScriptExecutionState, Dict, Dict, List, List] | Tuple[Callable, Tuple]:
+        if action["actionName"] == "pluginAction":
+            # A plugin action (ScriptEngine/plugins.py): on 'none' or on a device,
+            # as its plugin says.
+            from .plugins import run_plugin_action
+            return run_plugin_action(
+                action, state, context, run_queue, device_controller=self.device_controller, props=self.props,
+                screen_plan_server_attached=self.screen_plan_server_attached)
         if action["actionData"]["targetSystem"] == "none":
             if self.system_host_controller is None:
                 from .system_script_action_executor import SystemScriptActionExecutor
