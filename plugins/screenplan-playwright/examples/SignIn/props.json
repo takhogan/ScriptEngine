@@ -1,0 +1,25 @@
+{
+ "targetSystem": "none",
+ "width": null,
+ "height": null,
+ "scriptMode": "train",
+ "deploymentToLibrary": false,
+ "scriptReference": {
+  "actionName": "scriptReference",
+  "actionGroup": 0,
+  "childGroups": [],
+  "parentGroups": [],
+  "actionData": {
+   "targetSystem": "none",
+   "scriptName": "SignIn",
+   "scriptAttributes": [],
+   "branchingBehavior": "firstMatch",
+   "actionOrder": "sequential",
+   "scriptMaxActionAttempts": "1",
+   "onOutOfActionAttempts": "returnFailure",
+   "runMode": "run",
+   "libraryScript": false,
+   "postActionDelay": "0"
+  }
+ }
+}
