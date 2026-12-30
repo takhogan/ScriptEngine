@@ -3,7 +3,7 @@
 """`screenplan`: run a script folder, with no controller and no account.
 
     screenplan run ./MyScript --device phone0=adb:SERIAL --inputs inputs.json --json
-    screenplan secrets set|delete|list|export --to-controller
+    screenplan secrets set|delete|list|get|migrate|export --to-controller
 
 Runs the engine in this process (script_manager), with the run's providers
 set to the local ones (providers.py), and exits with run-result.json's
@@ -117,6 +117,18 @@ def add_secrets_parser(commands):
                                help='replace secrets the controller already has (default: skip them)')
     export_parser.add_argument('--dry-run', action='store_true', help='say what would be copied, copy nothing')
     verbs.add_parser('namespace', help='print this installation\'s namespace and why')
+    get_parser = verbs.add_parser(
+        'get', help='print one secret\'s value (for programs: the controller\'s webhooks)',
+        description='Print the value of one secret, looked up as a run looks it up: the keychain, '
+                    'then SCREENPLAN_SECRET_<NAME>, then SCREENPLAN_SECRETS_DIR. Exit 1 when there is none.')
+    get_parser.add_argument('name')
+    verbs.add_parser(
+        'migrate', help='move device passwords from the old "ScriptEngine" keyring items (prints JSON)',
+        description='Move the device passwords that controllers before E2 kept as keyring items of the '
+                    'service "ScriptEngine" into this installation\'s devices namespace '
+                    '({namespace}:devices). Each is read back before the old item is deleted, and the old '
+                    'items are deleted only for the main controller (screenplan:devices). Prints names, '
+                    'never values.')
 
 
 def read_secret_value(name, from_stdin):
@@ -180,6 +192,19 @@ def secrets_command(args):
                 print('{}\t{}'.format(changed, entry.name) if not args.all else
                       '{}\t{}\t{}'.format(changed, entry.namespace, entry.name))
             return 0
+        if args.secrets_command == 'get':
+            value, where = store.lookup(args.name)
+            if value is None:
+                print('screenplan: {} was not found: {}'.format(args.name, '; '.join(where)), file=sys.stderr)
+                return 1
+            sys.stdout.write(value + '\n')
+            return 0
+        if args.secrets_command == 'migrate':
+            target = secrets_store.devices_namespace(namespace.name)
+            outcome = secrets_store.migrate_legacy(store.backend, target, secrets_store.legacy_reader(store.backend))
+            json.dump(outcome, sys.stdout, indent=2)
+            sys.stdout.write('\n')
+            return 0 if not outcome['failed'] else 1
         if args.secrets_command == 'export':
             outcome = store.export_to(args.controller_namespace, overwrite=args.overwrite, dry_run=args.dry_run)
             verb = 'would copy' if args.dry_run else 'copied'
