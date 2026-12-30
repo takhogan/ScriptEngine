@@ -116,6 +116,7 @@ def add_secrets_parser(commands):
     export_parser.add_argument('--overwrite', action='store_true',
                                help='replace secrets the controller already has (default: skip them)')
     export_parser.add_argument('--dry-run', action='store_true', help='say what would be copied, copy nothing')
+    export_parser.add_argument('--json', action='store_true', help='print {"copied", "skipped"} (names) as JSON')
     verbs.add_parser('namespace', help='print this installation\'s namespace and why')
     get_parser = verbs.add_parser(
         'get', help='print one secret\'s value (for programs: the controller\'s webhooks)',
@@ -207,6 +208,9 @@ def secrets_command(args):
             return 0 if not outcome['failed'] else 1
         if args.secrets_command == 'export':
             outcome = store.export_to(args.controller_namespace, overwrite=args.overwrite, dry_run=args.dry_run)
+            if args.json:
+                json.dump(outcome, sys.stdout)
+                sys.stdout.write('\n')
             verb = 'would copy' if args.dry_run else 'copied'
             print('{} {} secret(s) from {} to {}{}'.format(
                 verb, len(outcome['copied']), namespace.name, args.controller_namespace,

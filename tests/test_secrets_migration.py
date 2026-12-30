@@ -472,3 +472,9 @@ def test_other_bundle_programs_on_macos_read_device_passwords_through_script_man
     assert manager.get_secret('pikvm:1_password') == 'pw'
     assert manager.get_secret('pikvm:2_password') == 'old'
     assert calls[0] == ([sibling, 'secrets', 'get', 'pikvm:1_password'], 'screenplan:devices')
+
+
+def test_export_answers_json_for_the_controller():
+    env = {'SCREENPLAN_SECRETS_NAMESPACE': 'screenplan:venv:' + '0' * 16, 'SCREENPLAN_KEYCHAIN': 'none'}
+    refused = run_module('ScriptEngine.script_manager', 'secrets', 'export', '--to-controller', '--json', env=env)
+    assert refused.returncode == 3 and refused.stdout == ''
