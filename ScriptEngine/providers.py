@@ -32,7 +32,12 @@ from ScriptEngine.secrets_store import (  # noqa: E402  (re-exported: the names 
 
 
 class SecretUnavailable(Exception):
-    """A secret the provider could not read or write."""
+    """A secret the provider could not read or write. `reason`, when the
+    controller said why (common/secret_errors.py REASONS), else None."""
+
+    def __init__(self, message, reason=None):
+        super().__init__(message)
+        self.reason = reason
 
 
 class ControllerSecretsProvider:
@@ -51,7 +56,11 @@ class ControllerSecretsProvider:
         response = self.api_client.send_request(ScreenPlanAPIRequest(
             method='GET', path=f'getUserSecret/{secret_name}', payload={}))
         if response is None:
-            raise SecretUnavailable('the controller did not answer for secret {}'.format(secret_name))
+            # The controller's typed reason (its getUserSecret), when it gave one.
+            body = getattr(self.api_client, 'last_error_body', None)
+            reason = body.get('reason') if isinstance(body, dict) and isinstance(body.get('reason'), str) else None
+            raise SecretUnavailable('the controller could not read secret {}{}'.format(
+                secret_name, ' ({})'.format(reason) if reason else ''), reason=reason)
         return response.get('secret')
 
     def update_secret(self, secret_name, value):

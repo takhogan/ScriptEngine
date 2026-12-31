@@ -225,9 +225,10 @@ def load_and_run(script_name, script_id, timeout, constants=None, start_time=Non
     (write_run_result_file)."""
     import datetime
     import os
-    from ScriptEngine.common import secret_gate
+    from ScriptEngine.common import secret_gate, secret_errors
     run_folder = script_logger.get_log_folder()
     secret_gate.configure(approved_secrets)
+    secret_errors.reset()
     run_record = {
         'script_name': script_name,
         'run_id': script_id,
@@ -256,6 +257,7 @@ def load_and_run(script_name, script_id, timeout, constants=None, start_time=Non
         run_record['ended_at'] = datetime.datetime.now(datetime.timezone.utc)
         write_root_outputs(run_folder, run_record)
         write_run_result_file(run_folder, run_record)
+        secret_errors.write(run_folder)
 
 
 def check_run_bindings(device_controller, script_object, system_script, workspace):

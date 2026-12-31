@@ -57,6 +57,13 @@ class UserSecretsHelper:
                 secret_value = self.provider.get_secret(action["actionData"]["secretName"])
             except SecretUnavailable as e:
                 script_logger.log('getSecret: {}'.format(e), level='error')
+                # Why, for the run's result (common/secret_errors.py); the executor names the script.
+                if getattr(e, 'reason', None):
+                    from ScriptEngine.common import secret_errors
+                    secret_errors.note(
+                        action["actionData"]["secretName"],
+                        '{}-{}'.format(action.get('actionName'), action.get('actionGroup')),
+                        e.reason)
                 secret_value = None
                 found = False
             else:
