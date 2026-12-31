@@ -231,6 +231,25 @@ class ImageToTextActionHelper:
         return None
 
     @staticmethod
+    def set_frozen_paddle_lib_path():
+        """In a frozen build, tells paddle where its MKL library is.
+
+        paddle loads libmklml_intel.so (mklml.dll on Windows) only when it first
+        computes, from FLAGS_mklml_dir, else from <site-packages>/paddle/libs. A
+        PyInstaller bundle has no site-packages, so every read failed with "The
+        third-party dynamic library (libmklml_intel.so) that Paddle depends on is
+        not configured correctly". The bundle keeps the library in paddle/libs.
+        paddle reads the flag from the environment when it is imported."""
+        if not (getattr(sys, 'frozen', False) and hasattr(sys, '_MEIPASS')):
+            return
+        lib_dir = os.path.join(sys._MEIPASS, 'paddle', 'libs')
+        if not os.path.isdir(lib_dir):
+            return
+        os.environ.setdefault('FLAGS_mklml_dir', lib_dir)
+        if 'paddle' in sys.modules:
+            sys.modules['paddle'].set_flags({'FLAGS_mklml_dir': os.environ['FLAGS_mklml_dir']})
+
+    @staticmethod
     def get_paddle_ocr(model_size):
         """The process's PaddleOCR for this model size, built on first use.
         Callers hold _paddle_lock: an instance is not safe to share between threads."""
@@ -251,6 +270,7 @@ class ImageToTextActionHelper:
         script_logger.log('initializing PaddleOCR {} ({} + {}) from {}'.format(
             model_size, det_model, rec_model, model_dir or "Paddle's own cache"
         ), level='debug')
+        ImageToTextActionHelper.set_frozen_paddle_lib_path()
         from paddleocr import PaddleOCR
         paddle_ocr = PaddleOCR(
             text_detection_model_name=det_model,

@@ -113,7 +113,31 @@ for _package in ('paddle', 'paddlex', 'paddleocr'):
     paddle_datas += _datas
     paddle_binaries += _binaries
     paddle_hiddenimports += _hiddenimports
-paddle_metadata = package_metadata('paddleocr', 'paddlex', 'paddlepaddle')
+
+
+def paddlex_extra_requirements(extra):
+    """The distributions paddlex lists for one of its extras.
+
+    Before it builds the OCR pipeline, paddlex checks that every package of its
+    `ocr-core` extra (opencv-contrib-python, pyclipper, pypdfium2, python-bidi,
+    imagesize...) is installed, through importlib.metadata, and fails with
+    "`OCR` requires additional dependencies" when one has no dist-info. A
+    frozen build has their modules but not their dist-info, so every paddleOCR
+    action failed in the bundle while the venv's tests passed.
+    """
+    from importlib import metadata
+    import re
+    marker = re.compile(r'extra\s*==\s*["\']%s["\']' % re.escape(extra))
+    return sorted({
+        re.split(r'[\s;<>=!~\[(]', requirement, maxsplit=1)[0]
+        for requirement in (metadata.requires('paddlex') or []) if marker.search(requirement)
+    })
+
+
+paddlex_ocr_requirements = paddlex_extra_requirements('ocr-core')
+if not paddlex_ocr_requirements:
+    raise SystemExit("script_engine.spec: could not read paddlex's ocr-core requirements from its metadata")
+paddle_metadata = package_metadata('paddleocr', 'paddlex', 'paddlepaddle', *paddlex_ocr_requirements)
 
 # Inlined into every *.overlay.html log file; log_overlay.py reads it from
 # its own folder, so it ships next to that module.

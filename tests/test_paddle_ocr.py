@@ -172,3 +172,31 @@ def test_paddle_reads_the_input_as_captured_whatever_the_preprocessing_settings(
 def test_a_four_channel_capture_is_read_as_bgr(fake_paddle):
     ImageToTextActionHelper.run_paddle_ocr(action(), np.zeros((10, 10, 4), np.uint8))
     assert ImageToTextActionHelper.get_paddle_ocr('small').last_image.shape == (10, 10, 3)
+
+
+def test_a_frozen_build_points_paddle_at_its_bundled_mkl(fake_paddle, monkeypatch, tmp_path):
+    (tmp_path / 'paddle' / 'libs').mkdir(parents=True)
+    monkeypatch.delitem(sys.modules, 'paddle', raising=False)
+    monkeypatch.delenv('FLAGS_mklml_dir', raising=False)
+    monkeypatch.setattr(sys, 'frozen', True, raising=False)
+    monkeypatch.setattr(sys, '_MEIPASS', str(tmp_path), raising=False)
+    ImageToTextActionHelper.get_paddle_ocr('small')
+    assert os.environ['FLAGS_mklml_dir'] == str(tmp_path / 'paddle' / 'libs')
+
+
+def test_a_frozen_build_sets_the_flag_on_a_paddle_already_imported(fake_paddle, monkeypatch, tmp_path):
+    (tmp_path / 'paddle' / 'libs').mkdir(parents=True)
+    flags = []
+    monkeypatch.setitem(sys.modules, 'paddle', types.SimpleNamespace(set_flags=flags.append))
+    monkeypatch.delenv('FLAGS_mklml_dir', raising=False)
+    monkeypatch.setattr(sys, 'frozen', True, raising=False)
+    monkeypatch.setattr(sys, '_MEIPASS', str(tmp_path), raising=False)
+    ImageToTextActionHelper.get_paddle_ocr('small')
+    assert flags == [{'FLAGS_mklml_dir': str(tmp_path / 'paddle' / 'libs')}]
+
+
+def test_outside_a_frozen_build_paddle_finds_its_libraries_itself(fake_paddle, monkeypatch):
+    monkeypatch.delattr(sys, 'frozen', raising=False)
+    monkeypatch.delenv('FLAGS_mklml_dir', raising=False)
+    ImageToTextActionHelper.get_paddle_ocr('small')
+    assert 'FLAGS_mklml_dir' not in os.environ
