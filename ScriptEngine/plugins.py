@@ -461,6 +461,36 @@ def prepare_params(schema, params, evaluate, unwrap):
     return prepared
 
 
+SECRET_KEYWORD = 'x-screenplan-secret'
+
+
+def secret_names(schema, params):
+    """The secret names `params` holds in the fields `schema` marks
+    x-screenplan-secret, at any depth (httpRequest's secretName,
+    browserSteps' steps[].secret), in order, once each."""
+    found = []
+
+    def walk(prop, value, depth):
+        if not isinstance(prop, dict) or depth > 8:
+            return
+        if prop.get(SECRET_KEYWORD) is True:
+            if isinstance(value, str) and value.strip() and value.strip() not in found:
+                found.append(value.strip())
+            return
+        if isinstance(value, dict):
+            properties = prop.get('properties') or {}
+            extra = prop.get('additionalProperties')
+            for key, inner in value.items():
+                walk(properties.get(key, extra if isinstance(extra, dict) else None), inner, depth + 1)
+        elif isinstance(value, list):
+            items = prop.get('items')
+            for index, inner in enumerate(value):
+                walk(items[index] if isinstance(items, list) and index < len(items) else items, inner, depth + 1)
+
+    walk(schema, params, 0)
+    return found
+
+
 def validate_params(schema, params, plugin_name):
     try:
         import jsonschema
@@ -642,9 +672,7 @@ class EnginePluginContext(PluginContext):
     # Secrets.
     def get_secret(self, name):
         from ScriptEngine.common import secret_gate
-        approved = secret_gate.approved_secrets()
-        if approved is not None and name not in approved:
-            raise secret_gate.SecretApprovalRequired(name, self.action_label)
+        secret_gate.check_secret(name, self.action_label, plugin=self.plugin_name)
         provider = self._secrets_provider
         if provider is None:
             from ScriptEngine import providers
@@ -754,8 +782,21 @@ def run_plugin_action(action, state, context, run_queue, device_controller=None,
     redact = plugin_context.redact
     params = prepare_params(plugin.schema, action_data.get('params') or {}, plugin_context.eval, plugin_context.unwrap)
     validate_params(plugin.schema, params, name)
-    script_logger.log('{}: running plugin {} ({})'.format(label, name, info.describe() if info else ''), level='info')
-    result = _as_result(name, plugin.run(params, plugin_context))
+    from ScriptEngine.common import secret_gate
+    try:
+        # Before the plugin does anything (a browser opening a page): every
+        # secret its schema says the params name must be approved. The
+        # plugin's own get_secret checks again, for a name it finds elsewhere.
+        for secret_name in secret_names(plugin.schema, params):
+            secret_gate.check_secret(secret_name, label, plugin=name)
+        script_logger.log('{}: running plugin {} ({})'.format(label, name, info.describe() if info else ''), level='info')
+        result = _as_result(name, plugin.run(params, plugin_context))
+    except secret_gate.SecretApprovalRequired as stop:
+        script_logger.log('{}: plugin {}: secret {} is not approved for this run; stopping the run for approval'.format(
+            label, name, stop.secret), level='error')
+        script_logger.get_action_log().set_summary('needs approval: secret {} (plugin {})'.format(stop.secret, name))
+        script_logger.get_action_log().set_status(secret_gate.NEEDS_APPROVAL)
+        raise
 
     # A secret the plugin read never reaches the script's variables (and so no
     # log of them): an API that echoes its key back gets *** in its place.

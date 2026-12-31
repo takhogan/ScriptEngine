@@ -16,8 +16,13 @@ Neither package is published yet. Then allow it with
 adding `"accessibilityLocate"` to `allowedPlugins`.
 
 uiautomator2 reaches the phone through the adb server the engine already uses
-(127.0.0.1:5037). It installs its small server APK on the phone the first time,
-which takes a few seconds.
+(127.0.0.1:5037). It runs a small server APK on the phone, `u2.apk`, which the
+plugin puts there the first time, before uiautomator2 connects: a few seconds.
+The plugin writes the file itself and checks it on the phone by size and MD5,
+because uiautomator2 3.17's own push (through adbutils 2.12's sync push, which
+writes with `send` under uiautomator2's time limit) can lose bytes. That left
+a fresh phone with `failed to push u2.apk ... set U2_APK_PATH`. `U2_APK_PATH`
+still moves the file, for both.
 
 ## Tree first, then pixels
 
