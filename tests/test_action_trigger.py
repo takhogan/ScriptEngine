@@ -149,3 +149,20 @@ def test_bad_settings_are_refused_before_any_request(monkeypatch, tmp_path):
     monkeypatch.setenv('SP_TRIGGER_URL', 'https://screenplan.io')
     monkeypatch.setenv('SP_TRIGGER_SECRET', '')
     assert trigger.main(str(tmp_path / 'out')) == 2
+
+
+def test_the_secret_is_masked_on_github_and_never_printed_elsewhere(serve, tmp_path, monkeypatch, capsys):
+    # The Phase 2 test: run outside GitHub, the script printed
+    # "::add-mask::<secret>", which only GitHub's runner hides.
+    done = Door([{'status': 'ended', 'result': {'status': 'passed', 'outputs': {}}}])
+    serve(done)
+    monkeypatch.delenv('GITHUB_ACTIONS', raising=False)
+    assert trigger.main(str(tmp_path / 'out')) == 0
+    captured = capsys.readouterr()
+    assert SECRET not in captured.out + captured.err
+
+    monkeypatch.setenv('GITHUB_ACTIONS', 'true')
+    assert trigger.main(str(tmp_path / 'out2')) == 0
+    captured = capsys.readouterr()
+    assert captured.out.splitlines().count('::add-mask::' + SECRET) == 1
+    assert (captured.out + captured.err).count(SECRET) == 1

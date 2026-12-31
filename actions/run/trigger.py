@@ -17,7 +17,9 @@ SP_INPUTS_JSON (literals, sent as Python expressions), SP_TIMEOUT (seconds),
 SP_POLL_SECONDS.
 
 Exit code: 0 for a run that passed, 1 for one that ended otherwise, 2 when
-the trigger refused it or no result came in time. The secret is never printed.
+the trigger refused it or no result came in time. The secret is never printed:
+on GitHub (GITHUB_ACTIONS=true) it is only registered with the runner's log
+mask (`::add-mask::`), which GitHub hides, and anywhere else not at all.
 """
 import json
 import os
@@ -32,6 +34,17 @@ import uuid
 CLIENT = 'GitHub Action'
 TRIGGER_ID = re.compile(r'^trg_[A-Za-z0-9]{16}$')
 DONE = ('ended', 'refused', 'expired')
+
+
+def mask(secret):
+    """Registers the secret with GitHub's log mask, on GitHub only.
+
+    `::add-mask::` is a workflow command: GitHub's runner reads it and hides the
+    value in every later log line. Run anywhere else (a shell, another CI) the
+    line is just printed, secret and all.
+    """
+    if os.environ.get('GITHUB_ACTIONS') == 'true':
+        print('::add-mask::' + secret)
 
 
 def write_output(name, value):
@@ -114,7 +127,7 @@ def main(out_dir):
         return fail('trigger is a trigger id, trg_ and 16 letters or digits (Manage → Triggers in the studio)')
     if not secret:
         return fail('trigger-secret is empty: give it from a GitHub secret')
-    print('::add-mask::' + secret)
+    mask(secret)
     if not base.startswith('https://') and not re.match(r'^http://(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$', base):
         return fail('trigger-url is https://, or http:// to this machine')
     try:
