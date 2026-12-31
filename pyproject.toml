@@ -62,8 +62,13 @@ pikvm = [
 # made usbmux.list_devices a coroutine and 9.0 removed the DVT proxy the
 # device manager uses. construct-typing 0.8 breaks the 7.x services at import.
 ios = ["pymobiledevice3>=4.20.12,<8", "construct-typing>=0.7,<0.8"]
-# imageToTextAction with EasyOCR.
-ocr = ["easyocr>=1.7", "torch>=2.1"]
+# imageToTextAction with PaddleOCR (paddleOCR, and easyOCR actions, which run
+# it). Its models come from setup/setup_paddle_models.py or
+# SCREENPLAN_PADDLE_MODEL_DIR; without either Paddle downloads them on first
+# use. paddlex installs chardet, and from chardet 6 on requests prints a
+# warning on stderr at import. paddlex also pins opencv-contrib-python, which
+# provides cv2 beside the base install's opencv-python-headless.
+ocr = ["paddleocr>=3.8,<3.9", "paddlepaddle>=3.3.1,<3.4", "chardet<6"]
 # imageToTextAction with Tesseract (Tesseract itself is installed separately).
 tesseract = ["tesserocr>=2.6"]
 # Runs under the ScreenPlan controller (--screen-plan-server-attached).
@@ -109,7 +114,7 @@ markers = [
     "display: needs a display and pyautogui (the [desktop] extra)",
     "ios: needs pymobiledevice3 (the [ios] extra)",
     "pikvm: needs pikvm-lib (the [pikvm] extra)",
-    "ocr: needs easyocr or tesserocr (the [ocr] or [tesseract] extra)",
+    "ocr: needs paddleocr or tesserocr (the [ocr] or [tesseract] extra)",
 ]
 filterwarnings = [
     "ignore:jsonschema.RefResolver is deprecated:DeprecationWarning",
