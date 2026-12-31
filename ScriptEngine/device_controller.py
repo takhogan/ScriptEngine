@@ -97,6 +97,20 @@ def get_stall_dump_path():
     return os.path.join(LOGS_FOLDER, '{}-device-controller-stalls.txt'.format(formatted_today))
 
 
+# Requests whose arguments are typed text: the editor's live keyboard
+# (send_keys), which can be a password typed by hand. Their arguments are never
+# logged, at any level, nor written to a stall dump.
+TYPED_INPUT_ACTIONS = frozenset({'send_keys'})
+
+
+def loggable_inputs(inputs):
+    """A request's inputs as its log lines may show them: a send_keys
+    request's typed text is replaced by how many parts it had."""
+    if len(inputs) > 2 and inputs[2] in TYPED_INPUT_ACTIONS:
+        return list(inputs[:3]) + ['({} typed part(s), not logged)'.format(len(inputs) - 3)]
+    return inputs
+
+
 def dump_stalled_request(request_id, inputs, started_at):
     """
     Write every thread's stack for a request that has not returned yet.
@@ -111,7 +125,7 @@ def dump_stalled_request(request_id, inputs, started_at):
         with stall_dump_lock:
             with open(dump_path, 'a', encoding='utf-8') as dump_file:
                 dump_file.write('\n===== {} request {} ({}) still running after {:.1f}s =====\n'.format(
-                    datetime.datetime.now(), request_id, ' '.join(map(str, inputs[1:])), elapsed
+                    datetime.datetime.now(), request_id, ' '.join(map(str, loggable_inputs(inputs)[1:])), elapsed
                 ))
                 # faulthandler writes straight to the file descriptor, so the
                 # buffered header has to be flushed first to keep the order.
@@ -921,14 +935,14 @@ async def process_input(device_controller: DeviceController, inputs: list):
         except HostInputDeniedError as e:
             # No "data": the controller answers a request without it as failed,
             # where "device controller error" would read as done.
-            script_logger.log('DEVICE CONTROLLER: input refused', inputs, e, level='error')
+            script_logger.log('DEVICE CONTROLLER: input refused', loggable_inputs(inputs), e, level='error')
             output = {
                 "data": None,
                 "error": str(e),
                 "code": e.code
             }
         except Exception as e:
-            script_logger.log('DEVICE CONTROLLER: error in parse_inputs', inputs, e, level='error')
+            script_logger.log('DEVICE CONTROLLER: error in parse_inputs', loggable_inputs(inputs), e, level='error')
             output = {
                 "data" : "device controller error"
             }
@@ -964,11 +978,12 @@ async def read_input(device_controller: DeviceController):
             break
         inputs = input_line.strip().split('###')
         if len(inputs) <= 2:
-            script_logger.log('DEVICE CONTROLLER PROCESS: received partial inputs ', inputs, level='debug')
+            # Not the parts: a partial line can be the start of typed text.
+            script_logger.log('DEVICE CONTROLLER PROCESS: received partial inputs ({} part(s))'.format(len(inputs)), level='debug')
             continue
         inputs = inputs[0:2] + inputs[2].split(' ')
         input_line = ''
-        script_logger.log('DEVICE CONTROLLER PROCESS: received inputs ', inputs, level='debug')
+        script_logger.log('DEVICE CONTROLLER PROCESS: received inputs ', loggable_inputs(inputs), level='debug')
         if len(inputs) > 2:
             # Process input asynchronously (will queue per device automatically)
             asyncio.create_task(process_input(device_controller, inputs))
