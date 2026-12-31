@@ -1,0 +1,34 @@
+# SPDX-FileCopyrightText: Tak Hogan
+# SPDX-License-Identifier: Apache-2.0
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "screenplan-http"
+version = "0.1.0"
+description = "A ScreenPlan plugin action: an HTTP request, with secrets from the host's secret store and the answer in the script's variables."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "Apache-2.0"
+authors = [{ name = "ScriptEngine Contributors" }]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Topic :: Internet :: WWW/HTTP",
+]
+# The standard library's urllib does the request: nothing else to install.
+dependencies = ["screenplan>=0.1"]
+
+[project.entry-points."screenplan.actions"]
+httpRequest = "screenplan_http:HttpRequest"
+
+[project.urls]
+Source = "https://github.com/takhogan/ScriptEngine"
+
+[tool.setuptools.packages.find]
+include = ["screenplan_http", "screenplan_http.*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

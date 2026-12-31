@@ -1,0 +1,35 @@
+# SPDX-FileCopyrightText: Tak Hogan
+# SPDX-License-Identifier: Apache-2.0
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "screenplan-playwright"
+version = "0.1.0"
+description = "A ScreenPlan plugin action: run Playwright steps on a web page (go to, click, fill, wait, expect, extract) as one script action."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "Apache-2.0"
+authors = [{ name = "ScriptEngine Contributors" }]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Topic :: Software Development :: Testing",
+]
+# playwright (Apache-2.0; its bundled Node driver MIT) brings greenlet (MIT and PSF-2.0).
+# The browsers are fetched apart, by `python -m playwright install`, or an installed Chrome or Edge is used.
+dependencies = ["screenplan>=0.1", "playwright>=1.40"]
+
+[project.entry-points."screenplan.actions"]
+browserSteps = "screenplan_playwright:BrowserSteps"
+
+[project.urls]
+Source = "https://github.com/takhogan/ScriptEngine"
+
+[tool.setuptools.packages.find]
+include = ["screenplan_playwright", "screenplan_playwright.*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

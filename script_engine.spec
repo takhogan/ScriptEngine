@@ -143,6 +143,38 @@ else:
     print("script_engine.spec: WARNING: no EasyOCR models at " + easyocr_model_folder
           + "; the bundle is built without them")
 
+# Plugin actions (ScriptEngine/plugins.py, docs/plugins.md): every package in
+# the build venv with an entry point in the group screenplan.actions is
+# bundled, with its dist-info, because the frozen engine finds plugins through
+# their entry points (importlib.metadata reads the copied metadata) and
+# imports each one by name, which static analysis does not follow. Its own
+# dependencies are found from its modules as usual. A plugin installed after
+# the build is found in {data root}/plugins or SCREENPLAN_PLUGIN_PATH instead
+# (pip install --target, for this bundle's Python version), and none runs
+# unless the controller's allowedPlugins names it. SCREENPLAN_BUILD_PLUGINS=0
+# bundles none.
+def bundled_plugins():
+    from importlib import metadata
+    datas, hiddenimports, names = [], [], []
+    if os.environ.get('SCREENPLAN_BUILD_PLUGINS') == '0':
+        return datas, hiddenimports, names
+    for dist in metadata.distributions():
+        entry_points = [ep for ep in dist.entry_points if ep.group == 'screenplan.actions']
+        if not entry_points:
+            continue
+        distribution = dist.metadata['Name']
+        datas += copy_metadata(distribution)
+        for entry_point in entry_points:
+            names.append('{} ({})'.format(entry_point.name, distribution))
+            hiddenimports += collect_submodules(entry_point.value.split(':')[0].split('.')[0])
+    return datas, sorted(set(hiddenimports)), names
+
+
+plugin_datas, plugin_hiddenimports, plugin_names = bundled_plugins()
+print('script_engine.spec: bundling plugin actions: ' + (', '.join(plugin_names) or 'none'))
+# The engine's side of plugins, imported inside functions and by name.
+plugin_engine_hiddenimports = ['ScriptEngine.plugins', 'screenplan.plugins', 'jsonschema']
+
 # Analyses for all executables
 device_secrets_manager_a = Analysis(
     ['ScriptEngine/managers/device_secrets_manager.py'],
@@ -196,10 +228,10 @@ script_manager_a = Analysis(
     ['ScriptEngine/script_manager.py'],
     pathex=[],
     binaries=[],
-    datas=[overlay_renderer_data] + ios_metadata,
+    datas=[overlay_renderer_data] + ios_metadata + plugin_datas,
     hiddenimports=[
         'torch', 'torchvision', 'easyocr', 'PIL', 'skimage', 'numpy', 'scipy', 'ScriptEngine'
-    ] + tesserocr_hiddenimports + torchvision_hiddenimports,
+    ] + tesserocr_hiddenimports + torchvision_hiddenimports + plugin_engine_hiddenimports + plugin_hiddenimports,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
@@ -268,14 +300,15 @@ agent_tools_a = Analysis(
     ['ScriptEngine/agent_tools.py'],
     pathex=mapper_pathex,
     binaries=[],
-    datas=[overlay_renderer_data],
+    datas=[overlay_renderer_data] + plugin_datas,
     hiddenimports=[
         'PIL', 'numpy', 'ScriptEngine',
         # Each tool's module is imported by name at run time (agent_tools.TOOLS),
         # which static analysis does not follow.
         'ScriptEngine.detect_scorer',
         'ScriptEngine.ui_graph_tools',
-    ] + mapper_hiddenimports,
+        # list-plugins imports the allowed plugins to read their schemas.
+    ] + plugin_engine_hiddenimports + plugin_hiddenimports + mapper_hiddenimports,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

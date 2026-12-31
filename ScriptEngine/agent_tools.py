@@ -36,6 +36,8 @@ TOOLS = {
     'ui-graph-ingest': ('ScriptEngine.ui_graph_tools', 'ingest_tool'),
     'ui-graph-check': ('ScriptEngine.ui_graph_tools', 'check_tool'),
     'ui-graph-gc': ('ScriptEngine.ui_graph_tools', 'gc_tool'),
+    # The plugin actions this engine has, which are allowed, and the allowed ones' schemas (the controller's /api/plugins).
+    'list-plugins': ('ScriptEngine.plugins', 'list_plugins_tool'),
 }
 
 EXIT_UNKNOWN_TOOL = 2

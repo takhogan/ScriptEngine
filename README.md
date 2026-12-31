@@ -383,6 +383,26 @@ and the engine exits with code 3, writing no `errors.txt` and nothing to
 stderr. Device passwords (a PiKVM's login) are not user secrets and are not
 gated.
 
+### Plugin actions
+
+A plugin action is a step that a separate package supplies, such as an HTTP
+request. The base install stays the same size, because each plugin is its own
+package. A script calls every plugin through one action type, `pluginAction`.
+A plugin is code, so none runs unless the run allows it:
+
+```bash
+pip install screenplan-http                       # a plugin
+screenplan plugins list                           # what this Python has
+screenplan run ./MyScript --allow-plugin httpRequest
+```
+
+The controller allows plugins with `allowedPlugins` in its server_config.json.
+The default is none. A script that needs a plugin that is missing or not
+allowed fails to load, naming the plugin: the error code is
+`PLUGIN_UNAVAILABLE` and the exit code is 2. [docs/plugins.md](docs/plugins.md)
+covers writing a plugin, the schema keywords the editor reads, where plugins
+are found (including the controller's bundled engine), and secrets.
+
 ### Script Structure
 
 Scripts are organized in the `scripts/` directory with the following structure:

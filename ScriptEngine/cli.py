@@ -4,6 +4,7 @@
 
     screenplan run ./MyScript --device phone0=adb:SERIAL --inputs inputs.json --json
     screenplan secrets set|delete|list|get|migrate|export --to-controller
+    screenplan plugins list [--json]
 
 Runs the engine in this process (script_manager), with the run's providers
 set to the local ones (providers.py), and exits with run-result.json's
@@ -32,6 +33,7 @@ EXIT_CODES_HELP = '''exit codes:
   5  timed out: the run reached --timeout (TIMEOUT)
   6  a device is unavailable (DEVICE_UNAVAILABLE)
   7  cancelled (CANCELLED)
+  2  also: a plugin action the script needs is not installed or not allowed (PLUGIN_UNAVAILABLE)
 
 Running a script runs its Python (expressions, shellScript actions) with your
 access to this machine. Run only scripts you trust.'''
@@ -74,8 +76,56 @@ def build_parser():
     run.add_argument('--started-by', default='cli', metavar='WHO',
                      help='recorded as run-result.json\'s startedBy (default cli; the library, the pytest '
                           'plugin and the GitHub Action set their own)')
+    run.add_argument('--allow-plugin', action='append', default=None, metavar='NAME',
+                     help='let the script run this plugin action, repeatable; \'*\' allows every installed '
+                          'plugin. A plugin is code: none runs unless allowed here or in '
+                          '$SCREENPLAN_ALLOWED_PLUGINS (this flag replaces that variable for the run)')
     add_secrets_parser(commands)
+    add_plugins_parser(commands)
     return parser
+
+
+PLUGINS_HELP = '''Plugin actions are Python packages with an entry point in the group
+screenplan.actions; a script runs one through its pluginAction type. A plugin is
+code, so none runs unless the run's allowlist names it: screenplan run
+--allow-plugin NAME, or SCREENPLAN_ALLOWED_PLUGINS (comma-separated, * for all).
+A plugin that is not allowed is listed but never imported, so its schema is
+shown only once it is allowed. Extra folders to find plugins in:
+SCREENPLAN_PLUGIN_PATH, and {data root}/plugins.'''
+
+
+def add_plugins_parser(commands):
+    plugins = commands.add_parser('plugins', help='list the plugin actions installed here',
+                                  description=PLUGINS_HELP, formatter_class=argparse.RawDescriptionHelpFormatter)
+    verbs = plugins.add_subparsers(dest='plugins_command', required=True)
+    list_parser = verbs.add_parser('list', help='list installed plugins and whether each is allowed')
+    list_parser.add_argument('--json', action='store_true', help='print JSON, with the allowed plugins\' schemas')
+    list_parser.add_argument('--allow-plugin', action='append', default=None, metavar='NAME',
+                             help='list as if this allowlist were set (repeatable; \'*\' for all)')
+
+
+def plugins_command(args):
+    import json
+    from ScriptEngine import plugins
+    allowed = None
+    if args.allow_plugin is not None:
+        allowed = plugins.allowlist({plugins.ALLOWED_ENV: plugins.allowlist_value(args.allow_plugin)})
+    listing = plugins.describe_plugins(allowed=allowed)
+    if args.json:
+        json.dump(listing, sys.stdout, indent=2)
+        sys.stdout.write('\n')
+        return 0
+    allowlist = listing['allowlist']
+    print('allowlist: {}'.format('* (every installed plugin)' if allowlist == '*' else ', '.join(allowlist) or
+                                 '(empty: no plugin runs)'), file=sys.stderr)
+    if not listing['plugins']:
+        print('no plugin actions are installed', file=sys.stderr)
+    for entry in listing['plugins']:
+        state = 'allowed' if entry['allowed'] else 'not allowed'
+        if entry['error']:
+            state += ', broken: ' + entry['error']
+        print('{}\t{} {}\t{}'.format(entry['name'], entry['distribution'] or '?', entry['version'] or '', state))
+    return 0
 
 
 SECRETS_HELP = '''Secrets are kept in the OS keychain (macOS Keychain, Windows Credential Manager,
@@ -324,6 +374,9 @@ def run_command(args):
     search = [os.path.dirname(folder)] + [p for p in (os.environ.get('SCREENPLAN_SCRIPT_PATH') or '').split(os.pathsep) if p]
     os.environ['SCREENPLAN_SCRIPT_PATH'] = os.pathsep.join(search)
     os.environ['SCREENPLAN_SCRIPT_FOLDER'] = folder
+    if args.allow_plugin is not None:
+        from ScriptEngine.plugins import ALLOWED_ENV, allowlist_value
+        os.environ[ALLOWED_ENV] = allowlist_value(args.allow_plugin)
     commit = git_commit(folder)
     if commit:
         os.environ['SCREENPLAN_SCRIPT_COMMIT'] = commit
@@ -337,6 +390,12 @@ def run_command(args):
         code = None
     except SystemExit as e:
         code = e.code
+    except Exception:
+        # A run that stopped before it started (a script that does not load):
+        # run-result.json says why, and its exitCode is ours.
+        import traceback
+        traceback.print_exc()
+        code = 1
     result = script_manager.LAST_RUN_RESULT
     if result is not None:
         return result['exitCode']
@@ -351,6 +410,8 @@ def main(argv=None):
             return run_command(args)
         if args.command == 'secrets':
             return secrets_command(args)
+        if args.command == 'plugins':
+            return plugins_command(args)
     except UsageError as e:
         parser.exit(2, 'screenplan: error: {}\n'.format(e))
     return 2
