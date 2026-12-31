@@ -232,6 +232,42 @@ def test_get_secret_goes_through_the_gate(monkeypatch):
         secret_gate.configure(None)
 
 
+def test_secret_names_finds_every_marked_field_at_any_depth():
+    schema = {'type': 'object', 'properties': {
+        'secretName': {'type': 'string', 'x-screenplan-secret': True},
+        'steps': {'type': 'array', 'items': {'type': 'object', 'properties': {
+            'secret': {'type': 'string', 'x-screenplan-secret': True}}}},
+        'headers': {'type': 'object', 'additionalProperties': {'type': 'string'}},
+    }}
+    params = {'secretName': 'api-token', 'headers': {'secret': 'not a name'},
+              'steps': [{'do': 'fill', 'value': 'x'}, {'do': 'fill', 'secret': 'SHOP_PASSWORD'},
+                        {'do': 'type', 'secret': 'api-token'}]}
+    assert plugins.secret_names(schema, params) == ['api-token', 'SHOP_PASSWORD']
+    assert plugins.secret_names(schema, {'secretName': ''}) == []
+
+
+def test_browser_steps_schema_marks_a_steps_secret():
+    playwright_plugin = pytest.importorskip('screenplan_playwright')
+    schema = playwright_plugin.SCHEMA
+    assert schema['properties']['steps']['items']['properties']['secret']['x-screenplan-secret'] is True
+    assert plugins.secret_names(schema, {'steps': [{'do': 'fill', 'selector': '#p', 'secret': 'DEMO_PASSWORD'}]}) == ['DEMO_PASSWORD']
+
+
+def test_the_gate_names_the_secret_the_action_and_the_plugin():
+    from ScriptEngine.common import secret_gate
+    context = plugins.EnginePluginContext.for_test(plugin_name='httpRequest', secrets={'token': 'v'},
+                                                   action_label='pluginAction-4')
+    try:
+        secret_gate.configure([])
+        with pytest.raises(secret_gate.SecretApprovalRequired) as caught:
+            context.get_secret('token')
+        assert str(caught.value) == "secret 'token' needs the user's approval for this run (pluginAction-4, plugin httpRequest)"
+        assert caught.value.to_dict() == {'status': secret_gate.NEEDS_APPROVAL, 'secret': 'token', 'script': None,
+                                          'action': 'pluginAction-4', 'plugin': 'httpRequest'}
+    finally:
+        secret_gate.configure(None)
+
+
 def test_match_from_box_is_a_detect_shaped_match_a_click_lands_in():
     from screenplan.plugins import match_from_box
     from ScriptEngine.common.types import is_screenplan_image_result
@@ -368,6 +404,42 @@ def test_secrets_never_reach_logs_or_results(tmp_path):
     assert not leaked, 'the secret was written to {}'.format(leaked)
     recorded = json.loads(next(Path(result['runFolder']).rglob('*-pluginAction-1-result.json')).read_text())
     assert recorded['fields']['result']['echo'] == '***'
+
+
+@pytest.mark.parametrize('approved', [[], ['other-secret']])
+def test_an_unlisted_plugin_secret_stops_the_run_before_the_plugin_runs(tmp_path, approved):
+    """The controller's agent runs pass --approved-secrets, empty when nothing
+    was approved: a plugin's secret not on the list stops the run as
+    NEEDS_APPROVAL, naming the secret, the action and the plugin, and the
+    plugin never runs (it writes a file when it does)."""
+    folder = write_plugin_package(tmp_path / 'plugin-path')
+    script = tmp_path / 'scripts' / 'Secretive'
+    write_script(script, [plugin_action(1, 'secretive', {'secretName': 'api-token', 'message': 'm'}, output_var='length')])
+    completed = run_cli(tmp_path, script, '--allow-plugin', 'secretive', '--approved-secrets', *approved,
+                        env_extra={plugins.PLUGIN_PATH_ENV: str(folder), 'SCREENPLAN_SECRET_API_TOKEN': 'tok-1',
+                                   'SCREENPLAN_SECRETS_NAMESPACE': 'screenplan:test-plugins'})
+    result = result_of(completed)
+    assert result['status'] == 'needs_approval', completed.stderr[-3000:]
+    assert result['needsApproval'] == {'status': 'NEEDS_APPROVAL', 'secret': 'api-token', 'script': 'Secretive',
+                                       'action': 'pluginAction-1', 'plugin': 'secretive'}
+    run_folder = Path(result['runFolder'])
+    assert not list(run_folder.rglob('*secretive-note.txt'))
+    node = json.loads(next(run_folder.rglob('*-pluginAction-1-action-log.json')).read_text())
+    assert node['status'] == 'NEEDS_APPROVAL'
+    assert 'needs approval: secret api-token (plugin secretive)' in node['summary']
+
+
+def test_an_approved_plugin_secret_is_read(tmp_path):
+    folder = write_plugin_package(tmp_path / 'plugin-path')
+    script = tmp_path / 'scripts' / 'Secretive'
+    write_script(script, [plugin_action(1, 'secretive', {'secretName': 'api-token', 'message': 'm'}, output_var='length',
+                                        children=[2]), assignment(2, 'n', 'length')], outputs=['n'])
+    completed = run_cli(tmp_path, script, '--allow-plugin', 'secretive', '--approved-secrets', 'api-token',
+                        env_extra={plugins.PLUGIN_PATH_ENV: str(folder), 'SCREENPLAN_SECRET_API_TOKEN': 'tok-1',
+                                   'SCREENPLAN_SECRETS_NAMESPACE': 'screenplan:test-plugins'})
+    result = result_of(completed)
+    assert result['status'] == 'passed', completed.stderr[-3000:]
+    assert result['outputs']['n']['value'] == 5
 
 
 def test_screenplan_plugins_list(tmp_path):

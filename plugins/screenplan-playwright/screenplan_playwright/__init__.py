@@ -76,7 +76,10 @@ SCHEMA = {
                                  '{"do": "click", "selector": "text=Sign in"}, {"do": "extract", "selector": "h1", '
                                  '"name": "greeting"}]. Kinds: ' + ', '.join(STEP_KINDS) + '.',
                   'items': {'type': 'object', 'required': ['do'],
-                            'properties': {'do': {'type': 'string', 'enum': list(STEP_KINDS)}}}},
+                            'properties': {'do': {'type': 'string', 'enum': list(STEP_KINDS)},
+                                           # A secret's name (fill, type): marked, so the controller
+                                           # asks for it and the engine's gate checks it first.
+                                           'secret': {'type': 'string', 'x-screenplan-secret': True}}}},
         'session': {'type': 'string', 'title': 'Session',
                     'description': 'A name: the next action with it starts with these cookies and this page.'},
         'browser': {'type': 'string', 'enum': list(BROWSERS), 'default': 'chromium', 'title': 'Browser'},

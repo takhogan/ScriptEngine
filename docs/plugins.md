@@ -76,7 +76,7 @@ Our schema keywords, which are optional and go on a property:
   - `expression`: a Python expression evaluated against the script's variables, as conditions are;
   - `template`: text in which `{expr}` is replaced by the expression's value, and `{{` or `}}` is a literal brace;
   - `literal`: the value as typed. This is the default.
-- `x-screenplan-secret: true`: the value is a secret's *name*. The editor marks the field. The plugin reads the secret itself with `context.get_secret(name)`.
+- `x-screenplan-secret: true`: the value is a secret's *name*. The editor marks the field. The plugin reads the secret itself with `context.get_secret(name)`. Mark every field that names a secret, at any depth (inside an array's `items` or an object's `properties` too, as browserSteps' `steps[].secret` is): the controller reads the marks to ask the user before an agent's run, and the engine checks them against the secret gate before the plugin runs. Keep the name literal: one built from an expression cannot be approved ahead, and the controller refuses an agent's run of it.
 - `x-screenplan-widget: "textarea"`: shows a multi-line text field.
 
 The editor maps the schema to inputs this way:
@@ -151,7 +151,7 @@ only the name, distribution, version and licence.
 `context.get_secret(name)` is the engine's existing secret lookup, the same one
 the getSecret action uses:
 
-1. If the controller asked for secret approval, the name must be approved (`secret_gate`). Otherwise it raises `SecretApprovalRequired`.
+1. If the controller asked for secret approval, the name must be approved (`secret_gate`). Otherwise it raises `SecretApprovalRequired`, and the run stops as NEEDS_APPROVAL. The error, and `needs_approval.json`, name the secret, the action and the plugin (`secret 'demo-token' needs the user's approval for this run (pluginAction-4, plugin httpRequest)`). The controller passes `--approved-secrets` on every run an agent starts, an empty list when nothing was approved, so a missing approval never means no gate there. Before `run` is called, the engine checks every name in a field the schema marks `x-screenplan-secret`, so a run stops before the plugin does anything (a browser opening a page).
 2. The value is read through `providers.secrets_provider(attached).get_secret(name)`. That is the controller when the engine runs attached to it, and otherwise the local store or the `SCREENPLAN_SECRET_*` variables. If the value is not found, it raises `providers.SecretUnavailable`.
 
 Every secret value a plugin reads is replaced by `***` in the action log, the
