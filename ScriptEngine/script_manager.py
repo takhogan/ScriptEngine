@@ -1,5 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (C) 2024-2026 ScriptEngine Contributors
+import sys
+
+# `script_manager secrets ...`: the controller's local secrets (E2) go through
+# this program, the one that reads them in a run, so macOS sees one program
+# create and read every item and never asks. Dispatched before the engine's
+# imports, which are slow and read --data-root from sys.argv.
+if __name__ == '__main__' and len(sys.argv) > 1 and sys.argv[1] == 'secrets':
+    from ScriptEngine.cli import main as _cli_main
+    sys.exit(_cli_main(sys.argv[1:]))
+
 
 import time
 import functools

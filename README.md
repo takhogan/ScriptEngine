@@ -153,6 +153,7 @@ screenplan secrets list --all --json      # every screenplan namespace on this m
 screenplan secrets delete api-key
 screenplan secrets export --to-controller # copy this venv's secrets into a controller's
 screenplan secrets namespace              # which namespace, and why
+screenplan secrets get api-key            # print one value (for programs), looked up as a run does
 ```
 
 Each secret is one keychain item: service the namespace, account the secret's
@@ -178,6 +179,32 @@ runs their secrets as `SCREENPLAN_SECRET_<NAME>` or files in
 a process (CI). On macOS, a secret copied between namespaces by
 `export --to-controller` is read once by the copying program, which macOS may
 ask to allow.
+
+#### Under a controller
+
+A run the controller starts reads this host's secrets first, in the namespace
+the controller passes (`SCREENPLAN_SECRETS_NAMESPACE`: `screenplan`, or
+`screenplan:<installation id>` for an extra environment), then
+`SCREENPLAN_SECRET_<NAME>` and `SCREENPLAN_SECRETS_DIR`, and only then the
+account's through the controller: a local secret wins over an account secret
+of the same name. The run's log names the side (`from host`, `from account`),
+never the value.
+
+The controller stores, lists and deletes its secrets through the bundle's
+`script_manager secrets ...`, the program that reads them in a run, so on
+macOS one program creates and reads every item and the keychain never asks.
+
+Device passwords (a PiKVM's) are kept beside them in `{namespace}:devices`
+(`screenplan:devices`), out of a script's reach. Controllers before E2 kept
+them as keyring items of the service `ScriptEngine`;
+`script_manager secrets migrate` copies them (each read back before it
+counts), and until then a run reads the old item. The old items are kept, so a
+controller from before E2 still finds them after a rollback: a password set or
+deleted afterwards is set or deleted in the old item too, while it exists.
+`migrate --delete-old` deletes them after the read-back; it is for a later
+release and nothing calls it yet. In the macOS bundle the old items are read,
+updated and deleted through `device_secrets_manager`, the program that created
+them, so none of this asks anything.
 
 #### `run-result.json` and exit codes
 

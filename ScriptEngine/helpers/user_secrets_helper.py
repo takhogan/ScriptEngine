@@ -71,10 +71,13 @@ class UserSecretsHelper:
 
             if found:
                 state[action["actionData"]["outputVarName"]] = SecureSecret(secret_value)
+                # The side it came from (this host's keychain, the account...), never the value.
+                source = getattr(self.provider, 'last_source', None)
                 script_logger.get_action_log().add_post_file(
                     'text',
                     'getUserSecret-log.txt',
                     f'Successfully retrieved secret {action["actionData"]["secretName"]}'
+                    + (f' (from {source})' if isinstance(source, str) else '')
                 )
                 status = ScriptExecutionState.SUCCESS
             else:

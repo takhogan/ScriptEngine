@@ -3,7 +3,7 @@
 """`screenplan`: run a script folder, with no controller and no account.
 
     screenplan run ./MyScript --device phone0=adb:SERIAL --inputs inputs.json --json
-    screenplan secrets set|delete|list|export --to-controller
+    screenplan secrets set|delete|list|get|migrate|export --to-controller
 
 Runs the engine in this process (script_manager), with the run's providers
 set to the local ones (providers.py), and exits with run-result.json's
@@ -116,7 +116,24 @@ def add_secrets_parser(commands):
     export_parser.add_argument('--overwrite', action='store_true',
                                help='replace secrets the controller already has (default: skip them)')
     export_parser.add_argument('--dry-run', action='store_true', help='say what would be copied, copy nothing')
+    export_parser.add_argument('--json', action='store_true', help='print {"copied", "skipped"} (names) as JSON')
     verbs.add_parser('namespace', help='print this installation\'s namespace and why')
+    get_parser = verbs.add_parser(
+        'get', help='print one secret\'s value (for programs: the controller\'s webhooks)',
+        description='Print the value of one secret, looked up as a run looks it up: the keychain, '
+                    'then SCREENPLAN_SECRET_<NAME>, then SCREENPLAN_SECRETS_DIR. Exit 1 when there is none.')
+    get_parser.add_argument('name')
+    migrate_parser = verbs.add_parser(
+        'migrate', help='copy device passwords from the old "ScriptEngine" keyring items (prints JSON)',
+        description='Copy the device passwords that controllers before E2 kept as keyring items of the '
+                    'service "ScriptEngine" into this installation\'s devices namespace '
+                    '({namespace}:devices), each read back. The old items are kept, so a controller from '
+                    'before E2 still finds them; while they are there, `set` and `delete` in a devices '
+                    'namespace update or delete them too. Prints names, never values.')
+    migrate_parser.add_argument(
+        '--delete-old', action='store_true',
+        help='for a later release, not used yet: also delete each old item once its copy reads back the '
+             'same (the main controller\'s screenplan:devices only)')
 
 
 def read_secret_value(name, from_stdin):
@@ -159,9 +176,18 @@ def secrets_command(args):
                 raise UsageError('an empty value; nothing was stored')
             store.set(args.name, value)
             print('stored {} in {} ({})'.format(args.name, namespace.name, store.backend.name), file=sys.stderr)
+            if namespace.name.endswith(secrets_store.DEVICES_SUFFIX) and secrets_store.mirror_legacy(
+                    store.backend, args.name, value, reader=secrets_store.legacy_reader(store.backend)):
+                print('updated the old {} item of {} too'.format(secrets_store.LEGACY_SERVICE, args.name),
+                      file=sys.stderr)
             return 0
         if args.secrets_command == 'delete':
-            if store.delete(args.name):
+            mirrored = namespace.name.endswith(secrets_store.DEVICES_SUFFIX) and secrets_store.mirror_legacy(
+                store.backend, args.name, delete=True, reader=secrets_store.legacy_reader(store.backend))
+            if mirrored:
+                print('deleted the old {} item of {} too'.format(secrets_store.LEGACY_SERVICE, args.name),
+                      file=sys.stderr)
+            if store.delete(args.name) or mirrored:
                 print('deleted {} from {}'.format(args.name, namespace.name), file=sys.stderr)
                 return 0
             print('screenplan: {} is not in {}'.format(args.name, namespace.name), file=sys.stderr)
@@ -180,8 +206,25 @@ def secrets_command(args):
                 print('{}\t{}'.format(changed, entry.name) if not args.all else
                       '{}\t{}\t{}'.format(changed, entry.namespace, entry.name))
             return 0
+        if args.secrets_command == 'get':
+            value, where = store.lookup(args.name)
+            if value is None:
+                print('screenplan: {} was not found: {}'.format(args.name, '; '.join(where)), file=sys.stderr)
+                return 1
+            sys.stdout.write(value + '\n')
+            return 0
+        if args.secrets_command == 'migrate':
+            target = secrets_store.devices_namespace(namespace.name)
+            outcome = secrets_store.migrate_legacy(store.backend, target, secrets_store.legacy_reader(store.backend),
+                                                   delete_old=args.delete_old)
+            json.dump(outcome, sys.stdout, indent=2)
+            sys.stdout.write('\n')
+            return 0 if not outcome['failed'] else 1
         if args.secrets_command == 'export':
             outcome = store.export_to(args.controller_namespace, overwrite=args.overwrite, dry_run=args.dry_run)
+            if args.json:
+                json.dump(outcome, sys.stdout)
+                sys.stdout.write('\n')
             verb = 'would copy' if args.dry_run else 'copied'
             print('{} {} secret(s) from {} to {}{}'.format(
                 verb, len(outcome['copied']), namespace.name, args.controller_namespace,
