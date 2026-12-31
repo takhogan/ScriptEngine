@@ -110,8 +110,8 @@ def test_fires_as_the_github_action_and_writes_the_result(serve, tmp_path, monke
     method, path, headers, body = door.requests[0]
     assert (method, path) == ('POST', '/api/triggers/' + ID)
     assert headers['Authorization'] == 'Bearer ' + SECRET
-    # Inputs go as Python expressions, as a trigger's inputs are.
-    assert body == {'inputs': {'month': "'2026-12'", 'count': '2', 'dry': 'True'}, 'client': 'GitHub Action'}
+    # Inputs go as the JSON values they are: the host never evaluates them.
+    assert body == {'inputs': {'month': '2026-12', 'count': 2, 'dry': True}, 'client': 'GitHub Action'}
     assert json.loads((out / 'run-result.json').read_text()) == result
     found = outputs(output)
     assert found['status'] == 'passed'

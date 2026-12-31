@@ -246,6 +246,39 @@ def test_inputs_file_values_arrive_as_they_are(run_engine, value):
     assert run.outputs()['echoed'] == {'type': 'json', 'value': value}
 
 
+@pytest.mark.parametrize('value', [
+    'it\'s "quoted"',
+    42.5,
+    [1, 'two', None],
+    {'a': {'b': [True]}},
+])
+def test_inputs_file_keeps_each_json_type(run_engine, value):
+    """A job trigger's inputs (the controller's triggers.mjs): each JSON value arrives as itself."""
+    run = run_engine('--approved-secrets', 'vdi_password', inputs={'text': value})
+
+    assert run.returncode == 0, run.stderr[-3000:]
+    assert run.outputs()['echoed'] == {'type': 'json', 'value': value}
+
+
+def test_inputs_file_null_is_none(run_engine):
+    """null reaches the top script as None (a script it calls then takes its own default, as for any None)."""
+    run = run_engine('--approved-secrets', 'vdi_password', inputs={'text': None})
+
+    assert run.returncode == 0, run.stderr[-3000:]
+    assert "<class 'NoneType'> text: None" in (run.folder / 'inputs.txt').read_text(encoding='utf-8')
+
+
+def test_inputs_file_code_is_never_run(run_engine, tmp_path):
+    """A value that is Python writing a file: the file never appears, and the value arrives as text."""
+    marker = tmp_path / 'pwned.txt'
+    payload = "__import__('pathlib').Path({!r}).write_text('ran')".format(str(marker))
+    run = run_engine('--approved-secrets', 'vdi_password', inputs={'text': payload})
+
+    assert run.returncode == 0, run.stderr[-3000:]
+    assert run.outputs()['echoed'] == {'type': 'json', 'value': payload}
+    assert not marker.exists()
+
+
 def test_inputs_file_wins_over_constants(run_engine):
     run = run_engine('--approved-secrets', 'vdi_password', '--constants', "text:'from constants'",
                      inputs={'text': 'from the file'})

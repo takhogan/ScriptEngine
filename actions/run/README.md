@@ -100,9 +100,9 @@ A self-hosted runner on the host's network can use the host's local door
 instead: through a reverse proxy in front of it, with the proxy's CA in
 `trigger-ca` (the controller's docs/triggers-and-webhooks.md has a sample
 nginx config); or `https://127.0.0.1:3849` on the host itself. The local door
-works without the internet. `inputs` and `inputs-json` are literals, sent as
-the Python expressions trigger inputs are. Nothing is installed: this path
-needs only the runner's `python3`.
+works without the internet. `inputs` and `inputs-json` are JSON values, sent
+as they are: the run gets each as that value, and the host never evaluates
+it. Nothing is installed: this path needs only the runner's `python3`.
 
 A trigger refuses a run when it was revoked, when its host has not checked its
 triggers with ScreenPlan for a day, at its runs-per-hour or runs-at-once

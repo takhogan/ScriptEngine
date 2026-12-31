@@ -13,7 +13,8 @@ run folder stays on the host. Standard library only: no venv needed.
 Environment: SP_TRIGGER (the trigger's id), SP_TRIGGER_SECRET, SP_TRIGGER_URL
 (the door: https://screenplan.io, or a host's own https://127.0.0.1:3849),
 SP_TRIGGER_CA (a CA file for that door's certificate), SP_INPUTS or
-SP_INPUTS_JSON (literals, sent as Python expressions), SP_TIMEOUT (seconds),
+SP_INPUTS_JSON (JSON values, sent as they are: the host never evaluates them),
+SP_TIMEOUT (seconds),
 SP_POLL_SECONDS.
 
 Exit code: 0 for a run that passed, 1 for one that ended otherwise, 2 when
@@ -64,11 +65,6 @@ def write_summary(lines):
             summary.write('\n'.join(lines) + '\n')
 
 
-def as_expression(value):
-    """A JSON literal as the Python expression a trigger input is (repr parses back to the value)."""
-    return repr(value)
-
-
 def read_inputs():
     path = os.environ.get('SP_INPUTS') or ''
     text = os.environ.get('SP_INPUTS_JSON') or ''
@@ -80,7 +76,8 @@ def read_inputs():
     values = json.loads(text)
     if not isinstance(values, dict):
         raise ValueError('inputs is a JSON object of {input name: value}')
-    return {str(name): as_expression(value) for name, value in values.items()}
+    # A trigger's inputs are JSON values, which reach the run as they are and are never evaluated.
+    return {str(name): value for name, value in values.items()}
 
 
 class Door:
