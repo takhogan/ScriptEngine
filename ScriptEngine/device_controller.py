@@ -341,8 +341,12 @@ class DeviceController:
         # so two phones are two managers and every slot bound to one device
         # shares its manager.
         self.devices: Dict[str, DeviceManager] = {}
-        # Reentrant: setting one device up may resolve another through here.
+        # Guards self.devices and self._device_init_locks, and is held only
+        # while touching them: never while a manager is built (initialize_device).
         self._initialize_device_lock = threading.RLock()
+        # One lock per device key, held while that device's manager is built.
+        # Reentrant: setting one device up may resolve another through here.
+        self._device_init_locks: Dict[str, threading.RLock] = {}
         # Keyed like self.devices.
         self.screenshot_failures: Dict[str, ScreenshotFailureTracker] = {}
 
@@ -619,8 +623,20 @@ class DeviceController:
 
     def initialize_device(self, target, device_params=None):
         # The device controller process calls this from both of a device's
-        # lanes at once; without the lock both could build a manager for it.
+        # lanes at once; without a lock both could build a manager for it.
+        # The lock is the device's own: building a manager can take a minute
+        # (an ADB device that does not answer has its ports scanned, up to
+        # PORT_SCAN_DEADLINE), and with one lock for every device the other
+        # devices' captures waited behind it and timed out after 30 s.
+        resolved = self._resolve_call(target, device_params)
         with self._initialize_device_lock:
+            manager = self.devices.get(resolved.key)
+            if manager is not None:
+                return manager
+            # Controllers built with __new__ (tests) have no lock map yet.
+            init_locks = self.__dict__.setdefault('_device_init_locks', {})
+            init_lock = init_locks.setdefault(resolved.key, threading.RLock())
+        with init_lock:
             return self._initialize_device_unlocked(target, device_params)
 
     def _initialize_device_unlocked(self, target, device_params=None):
@@ -659,7 +675,8 @@ class DeviceController:
             manager = PiKVMDeviceManager(params['ip'], params['username'], password, resolved.input_source)
         else:
             raise Exception('DEVICE CONTROLLER: no device manager for type {}'.format(device_type))
-        self.devices[resolved.key] = manager
+        with self._initialize_device_lock:
+            self.devices[resolved.key] = manager
         return manager
 
     def drop_device(self, target, device_params=None):
