@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 import os
 import sys
 import types
@@ -109,6 +111,8 @@ def test_one_instance_per_size_and_process(fake_paddle):
     assert all(not built['use_doc_orientation_classify'] and not built['use_doc_unwarping']
                and not built['use_textline_orientation'] and built['device'] == 'cpu'
                for built in fake_paddle.built)
+    # paddlepaddle 3.3.1's oneDNN executor fails every read on x86.
+    assert all(built['enable_mkldnn'] is False for built in fake_paddle.built)
 
 
 def test_models_load_from_the_model_folder(fake_paddle, monkeypatch, tmp_path):

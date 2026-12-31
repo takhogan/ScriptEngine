@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (C) 2024-2026 ScriptEngine Contributors
 """Downloads the PaddleOCR models of every modelSize into <engine checkout>/paddle_models.
 
 imageToTextAction's paddleOCR engine reads its models from there
@@ -12,7 +14,7 @@ import os
 import subprocess
 import sys
 
-# Every model ImageToTextActionHelper.PADDLE_MODELS names (tests/test_paddle_models_setup.py
+# Every model ImageToTextActionHelper.PADDLE_MODELS names (tests/test_paddle_ocr.py
 # keeps the two lists equal).
 PADDLE_DETECTION_MODELS = ['PP-OCRv6_small_det', 'PP-OCRv6_medium_det', 'PP-OCRv5_server_det']
 PADDLE_RECOGNITION_MODELS = ['PP-OCRv6_small_rec', 'PP-OCRv6_medium_rec', 'PP-OCRv5_server_rec']

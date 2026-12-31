@@ -259,6 +259,12 @@ class ImageToTextActionHelper:
             use_doc_unwarping=False,
             use_textline_orientation=False,
             device='cpu',
+            # oneDNN off: on x86 (Linux, and so Windows hosts) paddlepaddle 3.3.1's oneDNN
+            # executor fails every read with "ConvertPirAttribute2RuntimeAttribute not
+            # support [pir::ArrayAttribute<pir::DoubleAttribute>]". Without it each size
+            # reads at about the Mac's speed (x86 Linux, 4 threads, 2026-12-31: small
+            # 0.12 s, medium 0.27 s, high 0.53 s a line). Arm Macs never used oneDNN.
+            enable_mkldnn=False,
             cpu_threads=max(1, min(4, os.cpu_count() or 1)),
             **model_dirs
         )
