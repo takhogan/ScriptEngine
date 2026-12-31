@@ -17,7 +17,7 @@ ScriptEngine is a powerful automation framework and backend engine for ScreenPla
 ### 🤖 Advanced Computer Vision
 - **Object Detection**: Template matching and feature-based object detection
 - **Image Processing**: OpenCV-powered image analysis and manipulation
-- **OCR Support**: Text extraction using Tesseract and EasyOCR
+- **OCR Support**: Text extraction using Tesseract and PaddleOCR
 
 ### 🔧 Rich Action Library
 - **Mouse Actions**: Click, drag, scroll, and smooth movement
@@ -45,7 +45,7 @@ pip install screenplan                 # the engine and the `screenplan` command
 pip install 'screenplan[desktop]'      # input and screenshots on this machine's own screen (pyautogui, mss)
 pip install 'screenplan[pikvm]'        # PiKVM devices (pikvm-lib, GPL-3.0: see "License")
 pip install 'screenplan[ios]'          # iOS devices (pymobiledevice3, GPL-3.0-or-later: see "License")
-pip install 'screenplan[ocr]'          # imageToTextAction with EasyOCR (torch)
+pip install 'screenplan[ocr]'          # imageToTextAction with PaddleOCR (paddlepaddle, paddleocr)
 pip install 'screenplan[tesseract]'    # imageToTextAction with Tesseract (tesserocr; needs Tesseract itself, below)
 pip install 'screenplan[controller]'   # --screen-plan-server-attached: run under the ScreenPlan controller
 ```
@@ -54,6 +54,21 @@ The package is not on PyPI yet: build it from this repository with
 `python -m build` and install the wheel, or install the checkout itself with
 `pip install -e '.[desktop,pikvm]'`. ADB devices need `adb` on the PATH
 (https://developer.android.com/tools/releases/platform-tools).
+
+### PaddleOCR models
+
+imageToTextAction's `paddleOCR` engine (the default; `easyOCR` actions run it too)
+reads its models from `paddle_models/`, one detector and one recognizer per
+`modelSize` (`small`, `medium`, `high`; see `PADDLE_MODELS` in
+`ScriptEngine/helpers/image_to_text_action_helper.py`). `setup/setup.py` fetches
+them; to fetch them into an existing venv:
+
+```bash
+venv/bin/python setup/setup_paddle_models.py
+```
+
+`SCREENPLAN_PADDLE_MODEL_DIR` points the engine at another folder of the same
+layout. Without either, Paddle downloads a model into `~/.paddlex` on its first use.
 
 ### Tesseract (only for imageToTextAction with the Tesseract parser)
 

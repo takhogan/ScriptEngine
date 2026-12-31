@@ -7,7 +7,7 @@ import pytest
 
 
 def test_required_ocr_modules_available():
-    required_modules = ["easyocr", "tesserocr", "PIL"]
+    required_modules = ["paddleocr", "tesserocr", "PIL"]
     missing = []
     for module_name in required_modules:
         try:

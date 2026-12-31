@@ -193,7 +193,7 @@
                 "actionData": {
                     "inputExpression": "detectObject_2_output",
                     "outputVarName": "imageToTextAction_3_output",
-                    "conversionEngine": "easyOCR",
+                    "conversionEngine": "paddleOCR",
                     "characterWhiteList": "",
                     "increaseContrast": false,
                     "invertColors": false,

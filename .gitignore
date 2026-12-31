@@ -26,6 +26,7 @@ dist/
 build/
 external/
 tessdata/
+paddle_models/
 
 # packaging
 *.egg-info/
