@@ -53,5 +53,9 @@ class ScreenPlanAPI:
             )
         except Exception as e:
             script_logger.log(f'Request failed: {e}', level='error')
+            # The controller's error body, for a caller that reads a typed reason (providers.py get_secret).
+            body = getattr(e, 'body', None)
+            self.last_error_body = body if isinstance(body, dict) else None
             return None
+        self.last_error_body = None
         return {'data': answer} if isinstance(answer, str) else answer

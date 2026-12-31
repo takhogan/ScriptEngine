@@ -10,8 +10,13 @@
 #
 # Secrets: give each as SCREENPLAN_SECRET_<NAME> in the step's env, from
 # GitHub secrets. The keychain is off in the run unless `keychain: true`.
+#
+# On a hosted runner, give `trigger` and `trigger-secret` instead: the action
+# fires that ScreenPlan job trigger, which runs its script on its own host and
+# devices, waits for the run, and uploads its run-result.json. The run shows
+# in the studio as "started by: GitHub Action".
 name: ScreenPlan run
-description: Run a ScreenPlan script on a device attached to a self-hosted runner, and upload its run-result.json.
+description: Run a ScreenPlan script on a device attached to a self-hosted runner, or through a job trigger on a ScreenPlan host, and upload its run-result.json.
 author: ScriptEngine Contributors
 branding:
   icon: smartphone
@@ -19,8 +24,32 @@ branding:
 
 inputs:
   script:
-    description: The script folder to run, relative to the workspace.
-    required: true
+    description: The script folder to run, relative to the workspace. Not used with `trigger`.
+    required: false
+    default: ''
+  trigger:
+    description: >-
+      A ScreenPlan job trigger's id (trg_..., Manage → Triggers in the studio).
+      Set, the action runs on any runner, hosted ones included: it fires the
+      trigger, whose host runs its script on its devices, and waits for the
+      run. `script`, `devices` and the install inputs are not used.
+    required: false
+    default: ''
+  trigger-secret:
+    description: The trigger's secret (spt_...), from a GitHub secret.
+    required: false
+    default: ''
+  trigger-url:
+    description: >-
+      The door to fire it through: ScreenPlan (the default), or a host's own
+      local door, or a reverse proxy in front of it, on a self-hosted runner
+      that can reach it.
+    required: false
+    default: https://screenplan.io
+  trigger-ca:
+    description: A CA certificate file (relative to the workspace) for the trigger-url's certificate, for a local door or a proxy with a private CA.
+    required: false
+    default: ''
   devices:
     description: Device bindings, SLOT=URI, one per line or space-separated (phone0=adb:SERIAL, desktop0=pikvm:NAME, phone0=sim:PACK).
     required: false
@@ -96,25 +125,29 @@ inputs:
 outputs:
   status:
     description: run-result.json's status (passed, failed, timed_out, needs_user...).
-    value: ${{ steps.run.outputs.status }}
+    value: ${{ steps.run.outputs.status || steps.trigger.outputs.status }}
   exit-code:
     description: screenplan run's exit code.
-    value: ${{ steps.run.outputs.exit-code }}
+    value: ${{ steps.run.outputs.exit-code || steps.trigger.outputs.exit-code }}
   run-result:
     description: The path of the run's run-result.json.
-    value: ${{ steps.run.outputs.run-result }}
+    value: ${{ steps.run.outputs.run-result || steps.trigger.outputs.run-result }}
   run-folder:
     description: The run folder.
     value: ${{ steps.run.outputs.run-folder }}
   outputs:
     description: The script's outputs, a JSON object of {name, value}.
-    value: ${{ steps.run.outputs.outputs }}
+    value: ${{ steps.run.outputs.outputs || steps.trigger.outputs.outputs }}
+  run-id:
+    description: With `trigger`, the trigger run's id (trn_...).
+    value: ${{ steps.trigger.outputs.run-id }}
 
 runs:
   using: composite
   steps:
     - name: Install screenplan
       id: install
+      if: inputs.trigger == ''
       shell: bash
       env:
         SP_PYTHON: ${{ inputs.python }}
@@ -129,6 +162,7 @@ runs:
 
     - name: Run the script
       id: run
+      if: inputs.trigger == ''
       shell: bash
       env:
         SP_BIN: ${{ steps.install.outputs.bin }}
@@ -144,6 +178,31 @@ runs:
         SP_RUNNER_TEMP: ${{ runner.temp }}
       run: bash "$SP_ACTION_PATH/run.sh"
 
+    - name: Fire the trigger and wait for its run
+      id: trigger
+      if: inputs.trigger != ''
+      shell: bash
+      env:
+        SP_TRIGGER: ${{ inputs.trigger }}
+        SP_TRIGGER_SECRET: ${{ inputs.trigger-secret }}
+        SP_TRIGGER_URL: ${{ inputs.trigger-url }}
+        SP_TRIGGER_CA_INPUT: ${{ inputs.trigger-ca }}
+        SP_INPUTS: ${{ inputs.inputs }}
+        SP_INPUTS_JSON: ${{ inputs.inputs-json }}
+        SP_TIMEOUT: ${{ inputs.timeout }}
+        SP_ACTION_PATH: ${{ github.action_path }}
+        SP_RUNNER_TEMP: ${{ runner.temp }}
+        SP_PYTHON: ${{ inputs.python }}
+      run: |
+        if [ -n "$SP_TRIGGER_CA_INPUT" ]; then export SP_TRIGGER_CA="$GITHUB_WORKSPACE/$SP_TRIGGER_CA_INPUT"; fi
+        out="$SP_RUNNER_TEMP/screenplan-trigger-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$RANDOM"
+        set +e
+        "$SP_PYTHON" "$SP_ACTION_PATH/trigger.py" "$out"
+        code=$?
+        set -e
+        # trigger.py wrote exit-code; a crash before it did is a 2.
+        grep -q '^exit-code' "$GITHUB_OUTPUT" 2>/dev/null || echo "exit-code=$code" >> "$GITHUB_OUTPUT"
+
     - name: Upload run-result.json and the run
       if: always() && steps.run.outputs.out-dir != ''
       uses: actions/upload-artifact@v4
@@ -154,12 +213,25 @@ runs:
           ${{ steps.run.outputs.out-dir }}/run.zip
         if-no-files-found: warn
 
+    - name: Upload the trigger run's run-result.json
+      if: always() && steps.trigger.outputs.out-dir != ''
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: ${{ steps.trigger.outputs.out-dir }}/run-result.json
+        if-no-files-found: warn
+
     - name: Fail the job on a failed run
-      if: inputs.fail-on-failure == 'true' && steps.run.outputs.exit-code != '0'
+      if: inputs.fail-on-failure == 'true' && (steps.run.outputs.exit-code || steps.trigger.outputs.exit-code) != '0'
       shell: bash
       env:
-        SP_STATUS: ${{ steps.run.outputs.status }}
-        SP_CODE: ${{ steps.run.outputs.exit-code }}
+        SP_STATUS: ${{ steps.run.outputs.status || steps.trigger.outputs.status }}
+        SP_CODE: ${{ steps.run.outputs.exit-code || steps.trigger.outputs.exit-code }}
+        SP_TRIGGERED: ${{ inputs.trigger != '' }}
       run: |
-        echo "::error title=ScreenPlan run ${SP_STATUS:-did not start}::screenplan run exited ${SP_CODE:-?}; run-result.json and the run are in the artifact"
+        if [ "$SP_TRIGGERED" = "true" ]; then
+          echo "::error title=ScreenPlan run ${SP_STATUS:-did not start}::the trigger's run ended ${SP_STATUS:-without a result} (exit ${SP_CODE:-?}); run-result.json is in the artifact, the run folder on its host"
+        else
+          echo "::error title=ScreenPlan run ${SP_STATUS:-did not start}::screenplan run exited ${SP_CODE:-?}; run-result.json and the run are in the artifact"
+        fi
         exit 1
