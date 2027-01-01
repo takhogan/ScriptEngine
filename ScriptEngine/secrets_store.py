@@ -614,8 +614,8 @@ class WindowsCredentials:
                                       'a service account or a network logon has none'.format(doing))
         raise KeychainError('the Credential Manager refused {} (error {})'.format(doing, error))
 
-    def _read(self, target):
-        """(UserName, value) of the generic credential `target`, or None."""
+    def _read_blob(self, target):
+        """(UserName, bytes) of the generic credential `target`, or None."""
         self._load()
         credential = self._pcred()
         if not self._advapi.CredReadW(target, self.CRED_TYPE_GENERIC, 0, self._ctypes.byref(credential)):
@@ -624,9 +624,14 @@ class WindowsCredentials:
             self._fail('reading {}'.format(target))
         try:
             c = credential.contents
-            return c.UserName, self._ctypes.string_at(c.CredentialBlob, c.CredentialBlobSize).decode('utf-8')
+            return c.UserName, self._ctypes.string_at(c.CredentialBlob, c.CredentialBlobSize)
         finally:
             self._advapi.CredFree(credential)
+
+    def _read(self, target):
+        """(UserName, value) of an item of ours, or None: its blob is UTF-8."""
+        found = self._read_blob(target)
+        return None if found is None else (found[0], found[1].decode('utf-8'))
 
     def _delete_target(self, target):
         self._load()
@@ -718,6 +723,15 @@ class WindowsCredentials:
     # with the name as its UserName, every later one "{name}@ScriptEngine".
     LEGACY_SUFFIX = '@' + LEGACY_SERVICE
 
+    # keyring writes these blobs as UTF-16 (little endian, no BOM), unlike our
+    # own items, and reads them as UTF-16, then as UTF-8.
+    @staticmethod
+    def _decode_legacy(raw):
+        try:
+            return raw.decode('utf-16')
+        except UnicodeDecodeError:
+            return raw.decode('utf-8')
+
     @classmethod
     def legacy_names_from_credentials(cls, rows):
         names = set()
@@ -738,25 +752,38 @@ class WindowsCredentials:
     def _legacy_targets(self, name):
         return [LEGACY_SERVICE, name + self.LEGACY_SUFFIX]
 
-    def legacy_get(self, name):
+    def _legacy_blob(self, name):
         for target in self._legacy_targets(name):
-            found = self._read(target)
+            found = self._read_blob(target)
             if found is not None and found[0] == name:
                 return found[1]
         return None
 
+    def legacy_get(self, name):
+        raw = self._legacy_blob(name)
+        return None if raw is None else self._decode_legacy(raw)
+
+    def is_undecoded_legacy_copy(self, namespace, name):
+        """Whether {namespace}/{name} holds the old item's UTF-16 as it was: what
+        the first builds with migrate_legacy stored, reading the old item as
+        UTF-8. The NULs tell: a password has none, and a copy equal to the old
+        item without them was saved as UTF-8 to both, and is right."""
+        copy, raw = self._read_blob(self.target(namespace, name)), self._legacy_blob(name)
+        return (copy is not None and copy[1] == raw and b'\0' in raw
+                and '\0' not in self._decode_legacy(raw))
+
     def legacy_delete(self, name):
         deleted = False
         for target in self._legacy_targets(name):
-            found = self._read(target)
+            found = self._read_blob(target)
             if found is not None and found[0] == name:
                 deleted = self._delete_target(target) or deleted
         return deleted
 
     def legacy_set(self, name, value):
-        raw = value.encode('utf-8')
+        raw = value.encode('utf-16-le')
         for target in self._legacy_targets(name):
-            found = self._read(target)
+            found = self._read_blob(target)
             if found is not None and found[0] == name:
                 self._write(target, name, raw, 'Stored using python-keyring', self.CRED_PERSIST_ENTERPRISE)
                 return True
@@ -956,13 +983,14 @@ def migrate_legacy(backend, target_namespace, reader=None, delete_old=False, nam
 
     Each value is written, then read back; a read-back that differs is
     reported, and the old item stays. An item already in the target wins: a
-    device saved again since. The old items are kept, so a controller from
-    before E2 still finds them after a rollback; while they are there,
-    mirror_legacy keeps them current. delete_old (``secrets migrate
-    --delete-old``) is the later step that deletes them, after a read-back
-    equal to the old value, and only for the main controller's namespace: it
-    is for a release after E2's, once a rollback past E2 is no longer
-    supported (docs/local-secrets.md in the controller). names: only these
+    device saved again since. The one exception, on Windows, is a copy that
+    WindowsCredentials.is_undecoded_legacy_copy knows is broken: it is copied
+    again. The old items are kept, so a controller from before E2 still finds
+    them after a rollback; while they are there, mirror_legacy keeps them
+    current. delete_old (``secrets migrate --delete-old``) is the later step
+    that deletes them, after a read-back equal to the old value, and only for
+    the main controller's namespace: it is for a release after E2's, once a
+    rollback past E2 is no longer supported (docs/local-secrets.md in the controller). names: only these
     (the tests' own items). Answers names only, never a value:
     {'namespace', 'moved', 'kept', 'failed': [{'name', 'reason'}], 'deletedOld'}."""
     check_namespace(target_namespace)
@@ -984,7 +1012,8 @@ def migrate_legacy(backend, target_namespace, reader=None, delete_old=False, nam
             continue
         try:
             current = backend.get(target_namespace, name)
-            if current is None:
+            broken = getattr(backend, 'is_undecoded_legacy_copy', None)
+            if current is None or (broken is not None and broken(target_namespace, name)):
                 backend.set(target_namespace, name, value, 'moved from ' + LEGACY_SERVICE)
                 if backend.get(target_namespace, name) != value:
                     outcome['failed'].append({'name': name, 'reason': 'the new item did not read back the same; '
