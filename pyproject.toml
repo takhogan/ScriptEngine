@@ -26,9 +26,13 @@ classifiers = [
 ]
 # The base install runs headless: sim:, file:, adb: devices, vision, the run
 # contract. Nothing here is GPL (see NOTICE); nothing here needs a display.
+# opencv stays below 4.11 for the version setup/venv_requirements.txt pins
+# (opencv-contrib-python 4.10.0.84, paddlex's pin too): both distributions
+# install the same cv2 folder, so installing the engine or a plugin into that
+# venv put whatever headless version this allows over the pinned one.
 dependencies = [
     "numpy>=1.26",
-    "opencv-python-headless>=4.9",
+    "opencv-python-headless>=4.9,<4.11",
     "scipy>=1.11",
     "scikit-image>=0.22",
     "Pillow>=10",

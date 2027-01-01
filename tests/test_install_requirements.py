@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (C) 2024-2026 ScriptEngine Contributors
 """What setup/venv_requirements.txt and pyproject.toml ask pip for."""
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -41,3 +42,15 @@ def test_setup_says_why_a_python_3_14_venv_has_no_paddle(setup_paddle_models, mo
     monkeypatch.setattr(subprocess, 'run', lambda *_, **__: pytest.fail('it tried to download the models'))
     with pytest.raises(RuntimeError, match=r'no wheel for Python 3\.14.*Python 3\.10 to 3\.13'):
         setup_paddle_models.setup_paddle_models(sys.executable)
+
+
+def test_the_engine_package_keeps_the_venvs_opencv():
+    """Both distributions install cv2/: a newer headless one, which a plugin's
+    install brought in through the engine package, replaced the pinned version."""
+    pyproject = (ROOT / 'pyproject.toml').read_text(encoding='utf-8')
+    headless = Requirement(re.search(r'^    "(opencv-python-headless[^"]*)",$', pyproject, re.MULTILINE).group(1))
+    (pin,) = venv_requirements()['opencv-contrib-python'].specifier
+    assert pin.operator == '==' and pin.version in headless.specifier
+    major, minor = pin.version.split('.')[:2]
+    newer = ('{}.{}.0.0'.format(major, int(minor) + 1), '{}.0.0.0'.format(int(major) + 1), '5.1.0.95')
+    assert not [version for version in newer if version in headless.specifier]
