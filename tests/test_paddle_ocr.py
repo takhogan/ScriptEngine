@@ -107,6 +107,17 @@ def test_every_box_is_kept_and_the_whitelist_filters_afterwards(fake_paddle):
     assert outputs == ['Lv. 12 x3']
 
 
+def test_the_read_is_in_the_debug_log(fake_paddle, monkeypatch):
+    """As each Tesseract pass is: the models, the whitelist and the text read."""
+    lines = []
+    monkeypatch.setattr(helper_mod.script_logger, 'log', lambda *parts, level='info': lines.append((parts, level)))
+    paddle_ocr = ImageToTextActionHelper.get_paddle_ocr('small')
+    paddle_ocr.texts, paddle_ocr.scores, paddle_ocr.boxes = ['42'], [0.9], [[0, 0, 10, 10]]
+    ImageToTextActionHelper.run_paddle_ocr(action(), gray())
+    assert (('Running PaddleOCR small (PP-OCRv6_small_det + PP-OCRv6_small_rec) '
+             'with characterWhiteList none and output was 42',), 'debug') in lines
+
+
 def test_one_instance_per_size_and_process(fake_paddle):
     for size in ('small', 'medium', 'small', 'high', 'medium'):
         ImageToTextActionHelper.run_paddle_ocr(action(modelSize=size), gray())

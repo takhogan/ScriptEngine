@@ -427,8 +427,9 @@ class ImageToTextActionHelper:
         inputs_log = 'Running PaddleOCR {} ({} + {}) with characterWhiteList {} and output was '.format(
             model_size, det_model, rec_model,
             character_white_list if len(character_white_list) > 0 else 'none'
-        ) + output + '\n'
-        return [output], inputs_log, '', model_size
+        ) + output
+        script_logger.log(inputs_log, level='debug')
+        return [output], inputs_log + '\n', '', model_size
 
     @staticmethod
     def ocr_runs(inputs_log):
