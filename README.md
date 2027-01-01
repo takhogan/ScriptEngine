@@ -418,6 +418,9 @@ allowed fails to load, naming the plugin: the error code is
 covers writing a plugin, the schema keywords the editor reads, where plugins
 are found (including the controller's bundled engine), and secrets.
 
+A script in a newer format (`interfaceVersion.txt`) than the engine runs also
+fails to load, before any action: `VERSION_TOO_NEW`, exit code 2.
+
 ### Script Structure
 
 Scripts are organized in the `scripts/` directory with the following structure:
