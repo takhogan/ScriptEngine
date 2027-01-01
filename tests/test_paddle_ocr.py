@@ -10,6 +10,7 @@ import warnings
 import cv2
 import numpy as np
 import pytest
+from _pytest.logging import LogCaptureHandler
 
 import ScriptEngine.helpers.image_to_text_action_helper as helper_mod
 from ScriptEngine.helpers.image_to_text_action_helper import ImageToTextActionHelper, PADDLE_MODELS
@@ -210,12 +211,18 @@ def test_outside_a_frozen_build_paddle_finds_its_libraries_itself(fake_paddle, m
 
 @pytest.fixture
 def paddlex_logger():
-    """The logger as it is in a new process: no handler yet."""
+    """The logger as it is in a new process: no handler yet, and its messages reach
+    the root logger. An earlier test that imported paddlex leaves it not propagating,
+    and pytest (from 9.1 on) adds its own capture handler to every such logger at
+    the start of each phase, after this fixture's setup: route_paddlex_log then finds
+    a handler and adds none."""
     logger = logging.getLogger('paddlex')
-    saved = logger.handlers[:], logger.level, logger.propagate
-    logger.handlers[:] = []
+    saved = [h for h in logger.handlers if not isinstance(h, LogCaptureHandler)], logger.level, logger.propagate
+    logger.handlers[:], logger.propagate = [], True
+    logger.setLevel(logging.NOTSET)
     yield logger
-    logger.handlers[:], logger.level, logger.propagate = saved
+    logger.handlers[:], logger.propagate = saved[0], saved[2]
+    logger.setLevel(saved[1])
 
 
 @pytest.fixture
