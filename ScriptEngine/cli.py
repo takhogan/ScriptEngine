@@ -33,7 +33,8 @@ EXIT_CODES_HELP = '''exit codes:
   5  timed out: the run reached --timeout (TIMEOUT)
   6  a device is unavailable (DEVICE_UNAVAILABLE)
   7  cancelled (CANCELLED)
-  2  also: a plugin action the script needs is not installed or not allowed (PLUGIN_UNAVAILABLE)
+  2  also: a plugin action the script needs is not installed or not allowed (PLUGIN_UNAVAILABLE),
+     or a script is in a newer format than this engine runs (VERSION_TOO_NEW)
 
 Running a script runs its Python (expressions, shellScript actions) with your
 access to this machine. Run only scripts you trust.'''
