@@ -14,7 +14,11 @@ except ImportError:
 from ScriptEngine.common.constants.script_engine_constants import resolve_data_path
 from ScriptEngine.common.logging.log_overlay import is_overlay_path, render_overlay_file
 
-bin_path = os.path.abspath("bin")
+# The engine's own bin/, wherever it is started from: the controller starts it in
+# the controller's folder. OpenCV's ffmpeg looks on the PATH for the H.264 encoder
+# there (openh264-1.8.0-win64.dll, the one OpenCV 4.10 wants) and without it says
+# "Failed to load OpenH264 library" and "Incorrect library version loaded".
+bin_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'bin')
 os.environ["PATH"] += os.pathsep + bin_path
 
 class ScriptLogPreviewGenerator:
