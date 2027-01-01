@@ -5,6 +5,7 @@ import threading
 from contextlib import contextmanager
 import datetime
 import queue
+import ipaddress
 import subprocess
 import socket
 import os
@@ -33,6 +34,14 @@ from ..helpers.windows_device_helper import WindowsDeviceHelper
 from ScriptEngine.common.enums import ScriptExecutionState
 from ScriptEngine.common.logging.script_action_log import ScriptActionLog
 from .adb_command_stats import ADB_SLOW_COMMAND_SECONDS, AdbCommandStats
+
+
+def is_loopback(ip):
+    """Whether an adb address is this machine itself."""
+    try:
+        return ip == 'localhost' or ipaddress.ip_address(ip).is_loopback
+    except ValueError:
+        return False
 
 
 class AdbCommandTimeoutError(Exception):
@@ -660,7 +669,14 @@ class ADBDeviceManager(DeviceManager):
             if og_port and og_port != 'auto':
                 script_logger.log(f'ADB CONTROLLER: checking specified port {og_port} first', level='debug')
                 found_port = self._test_adb_port(device_ip, og_port)
-            
+                # Wireless Debugging changes a phone's port, so a phone's IP is
+                # searched below. This machine's own address holds a device per
+                # port (emulators, forwarded phones): another port is another device.
+                if not found_port and is_loopback(device_ip):
+                    message = f'ADB CONTROLLER: no device on {device_ip}:{og_port}'
+                    script_logger.log(message, level='error')
+                    raise Exception(message)
+
             # If the specified port didn't work, ask adb what the device is
             # advertising over mDNS. Android 11+ devices announce their current
             # Wireless Debugging port there, so this resolves them on the first

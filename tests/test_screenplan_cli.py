@@ -157,7 +157,7 @@ def test_an_unbound_slot_is_device_unavailable(tmp_path):
 
 def test_an_adb_device_the_host_does_not_know_is_device_unavailable(tmp_path):
     shutil.copytree(EXAMPLE, tmp_path / 'Example')
-    result = result_of(run_cli(tmp_path, './Example', '--device', 'phone0=adb:emulator-5554'))
+    result = result_of(run_cli(tmp_path, './Example', '--device', 'phone0=adb:no-such-device'))
     assert result['error']['code'] == 'DEVICE_UNAVAILABLE' and result['exitCode'] == 6
 
 
