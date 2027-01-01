@@ -575,7 +575,8 @@ def main():
     import datetime
     import traceback
     multiprocessing.freeze_support()
-    multiprocessing.set_start_method('spawn')
+    # force: Python 3.14's freeze_support has already set the default one.
+    multiprocessing.set_start_method('spawn', force=True)
     try:
         import argparse
         parser = argparse.ArgumentParser(description='Script Manager CLI')
