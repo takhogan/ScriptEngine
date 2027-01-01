@@ -36,7 +36,8 @@ ScriptEngine is a powerful automation framework and backend engine for ScreenPla
 
 ## Installation
 
-Python 3.10 or later. The `screenplan` package is the engine, installable on
+Python 3.10 or later; PaddleOCR (the `[ocr]` extra) and the controller's build need
+3.10 to 3.13, because paddlepaddle 3.3 has no wheel for 3.14. The `screenplan` package is the engine, installable on
 Linux, macOS and Windows; the base install runs headless (no display) on
 simulated, still-image, ADB and PiKVM devices:
 
@@ -45,7 +46,7 @@ pip install screenplan                 # the engine and the `screenplan` command
 pip install 'screenplan[desktop]'      # input and screenshots on this machine's own screen (pyautogui, mss)
 pip install 'screenplan[pikvm]'        # PiKVM devices (pikvm-lib, GPL-3.0: see "License")
 pip install 'screenplan[ios]'          # iOS devices (pymobiledevice3, GPL-3.0-or-later: see "License")
-pip install 'screenplan[ocr]'          # imageToTextAction with PaddleOCR (paddlepaddle, paddleocr)
+pip install 'screenplan[ocr]'          # imageToTextAction with PaddleOCR (paddlepaddle, paddleocr; Python 3.10-3.13)
 pip install 'screenplan[tesseract]'    # imageToTextAction with Tesseract (tesserocr; needs Tesseract itself, below)
 pip install 'screenplan[controller]'   # --screen-plan-server-attached: run under the ScreenPlan controller
 ```

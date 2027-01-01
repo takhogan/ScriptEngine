@@ -1,5 +1,8 @@
 ##1. Run python setup/setup.py from the main ScriptEngine directory
 
+Use Python 3.10 to 3.13. On 3.14 the venv is made without PaddleOCR (paddlepaddle 3.3.1 has no wheel
+for it) and setup ends with an error that says so.
+
 This creates the venvs and also installs tesserocr + Tesseract language data into the script venv
 (see setup/setup_tesseract.py).
 

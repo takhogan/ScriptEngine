@@ -22,6 +22,10 @@ PADDLE_RECOGNITION_MODELS = ['PP-OCRv6_small_rec', 'PP-OCRv6_medium_rec', 'PP-OC
 base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MODEL_DIR = os.path.join(base_dir, 'paddle_models')
 
+# The first Python without a wheel of the paddlepaddle venv_requirements.txt pins,
+# which leaves PaddleOCR out from there on.
+PADDLE_UNSUPPORTED_PYTHON = (3, 14)
+
 _DOWNLOAD = '''
 import sys
 from paddleocr import TextDetection, TextRecognition
@@ -38,6 +42,13 @@ for name in recognition:
 def setup_paddle_models(env_python):
     """Fetches the models with the venv's paddleocr, in a child interpreter so this
     script runs from any python. Raises when the download fails."""
+    version = tuple(int(part) for part in subprocess.check_output(
+        [env_python, '-c', 'import sys; print(*sys.version_info[:2])']).split())
+    if version >= PADDLE_UNSUPPORTED_PYTHON:
+        raise RuntimeError(
+            'the pinned paddlepaddle has no wheel for Python {}.{}, so this venv has no PaddleOCR. '
+            'Make it with Python 3.10 to 3.13 for imageToTextAction\'s paddleOCR and for the '
+            'controller\'s build.'.format(*version))
     print('Fetching PaddleOCR models into ' + MODEL_DIR)
     env = dict(os.environ, PADDLE_PDX_CACHE_HOME=MODEL_DIR)
     subprocess.run(

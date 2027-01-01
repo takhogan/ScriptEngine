@@ -19,8 +19,11 @@ networkx
 numpy
 opencv-contrib-python==4.10.0.84
 packaging
-paddleocr==3.8.0
-paddlepaddle==3.3.1
+# paddlepaddle 3.3.1 has wheels for Python 3.10 to 3.13 only. On 3.14 the rest
+# installs and imageToTextAction's paddleOCR does not work (setup_paddle_models.py
+# says so); the controller's build needs 3.10 to 3.13.
+paddleocr==3.8.0 ; python_version < "3.14"
+paddlepaddle==3.3.1 ; python_version < "3.14"
 pikvm_lib @ https://github.com/takhogan/pikvm-lib/archive/e26217e6d825d60e45211bda701558f5b5aadf7b.zip
 pillow
 psutil
