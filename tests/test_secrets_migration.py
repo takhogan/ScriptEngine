@@ -75,39 +75,59 @@ def test_macos_listing_keeps_screenplan_namespaces_and_reads_no_value():
 
 # --- Windows: CredEnumerate's credentials --------------------------------------
 
+def as_keyring(value):
+    """The blob keyring's WinVaultKeyring writes: UTF-16, little endian, no BOM."""
+    return value.encode('utf-16-le')
+
+
+def keyring_reads(blob):
+    """What keyring's DecodingCredential makes of a blob."""
+    try:
+        return blob.decode('utf-16')
+    except UnicodeDecodeError:
+        return blob.decode('utf-8')
+
+
 class FakeWindows(WindowsCredentials):
+    """WindowsCredentials with the advapi32 calls replaced by a dict of blobs."""
+
     def __init__(self):
         super().__init__()
-        self.credentials = {}  # target -> (username, value, comment)
+        self.credentials = {}  # target -> (username, blob, comment)
+        self.written = []      # (target, username, persist)
 
     def _enumerate(self, pattern):
         rows = []
-        for target, (username, _value, comment) in sorted(self.credentials.items()):
+        for target, (username, _blob, comment) in sorted(self.credentials.items()):
             # CredEnumerate: a prefix and "*", matched without regard to case.
             if pattern is None or target.lower().startswith(pattern[:-1].lower()):
                 rows.append({'target': target, 'username': username, 'comment': comment, 'modified': WHEN})
         return rows
 
-    def _read(self, target):
+    def _read_blob(self, target):
         found = self.credentials.get(target)
         return None if found is None else (found[0], found[1])
 
     def _delete_target(self, target):
         return self.credentials.pop(target, None) is not None
 
-    def set(self, namespace, name, value, comment=None):
-        self.credentials[self.target(namespace, name)] = (name, value, comment)
+    def _load(self):
+        pass
+
+    def _write(self, target, username, raw, comment, persist):
+        self.written.append((target, username, persist))
+        self.credentials[target] = (username, raw, comment)
 
 
 def test_windows_listing_parses_targets_and_keyrings_two_shapes():
     fake = FakeWindows()
     fake.set('screenplan', 'api-key', 'one')
     fake.set('screenplan:venv:1', 'api-key', 'two', '/v')
-    fake.credentials['SCREENPLAN-UPPER/x'] = ('x', 'y', None)  # the filter's case; not a namespace of ours
-    fake.credentials['screenplan'] = ('nobody', 'z', None)     # no "/": not one of ours
-    fake.credentials['ScriptEngine'] = ('pikvm:1_password', 'first', 'Stored using python-keyring')
-    fake.credentials['pikvm:2_password@ScriptEngine'] = ('pikvm:2_password', 'second', None)
-    fake.credentials['@ScriptEngine'] = ('', 'bad', None)
+    fake.credentials['SCREENPLAN-UPPER/x'] = ('x', b'y', None)  # the filter's case; not a namespace of ours
+    fake.credentials['screenplan'] = ('nobody', b'z', None)     # no "/": not one of ours
+    fake.credentials['ScriptEngine'] = ('pikvm:1_password', as_keyring('first'), 'Stored using python-keyring')
+    fake.credentials['pikvm:2_password@ScriptEngine'] = ('pikvm:2_password', as_keyring('second'), None)
+    fake.credentials['@ScriptEngine'] = ('', b'bad', None)
     assert [(e.namespace, e.name) for e in fake.entries()] == [('screenplan', 'api-key'),
                                                               ('screenplan:venv:1', 'api-key')]
     assert [e.comment for e in fake.entries('screenplan:venv:1')] == ['/v']
@@ -121,6 +141,64 @@ def test_windows_listing_parses_targets_and_keyrings_two_shapes():
     assert fake.legacy_delete('pikvm:2_password') and not fake.legacy_delete('pikvm:2_password')
     assert fake.legacy_names() == ['pikvm:1_password']
     assert fake.delete('screenplan', 'api-key') and not fake.delete('screenplan', 'api-key')
+
+
+# An odd and an even number of characters, and what is not ASCII: one whose
+# UTF-16 is no UTF-8 at all, and ones outside Latin-1 and the BMP.
+PASSWORDS = ['secret7', 'secret88', 'x', 'p\u00e4ssw\u00f6rd', '\u30d1\u30b9\u30ef\u30fc\u30c9', 'key \U0001f511!']
+OLD_TARGETS = ['ScriptEngine', 'pikvm:1_password@ScriptEngine']
+
+
+@pytest.mark.parametrize('target', OLD_TARGETS)
+@pytest.mark.parametrize('password', PASSWORDS)
+def test_windows_old_items_are_read_and_written_as_keyring_does(password, target):
+    name = 'pikvm:1_password'
+    fake = FakeWindows()
+    fake.credentials[target] = (name, as_keyring(password), 'Stored using python-keyring')
+    assert fake.legacy_get(name) == password
+    outcome = migrate_legacy(fake, 'screenplan:devices')
+    assert outcome['moved'] == [name] and outcome['failed'] == []
+    assert fake.get('screenplan:devices', name) == password
+    # The engine's own items stay UTF-8, and the old one is untouched.
+    assert fake.credentials['screenplan:devices/' + name][1] == password.encode('utf-8')
+    assert fake.credentials[target][1] == as_keyring(password)
+    # A rolled-back controller reads what was saved since, through keyring.
+    for changed in PASSWORDS:
+        assert fake.legacy_set(name, changed)
+        assert keyring_reads(fake.credentials[target][1]) == changed and fake.legacy_get(name) == changed
+    assert fake.legacy_delete(name) and fake.legacy_names() == []
+
+
+def test_windows_reads_an_old_item_that_holds_utf_8_when_it_is_no_utf_16():
+    fake = FakeWindows()
+    fake.credentials['ScriptEngine'] = ('a_password', b'secret7', None)
+    assert fake.legacy_get('a_password') == 'secret7' == keyring_reads(b'secret7')
+
+
+def test_windows_repairs_the_copy_that_kept_the_old_items_utf_16_and_no_other():
+    target, new = 'screenplan:devices', 'screenplan:devices/a_password'
+    old = as_keyring('secret88')
+
+    def start(blob, old_blob=old):
+        fake = FakeWindows()
+        fake.credentials['ScriptEngine'] = ('a_password', old_blob, None)
+        fake.credentials[new] = ('a_password', blob, 'moved from ScriptEngine')
+        return fake
+
+    # The old item's bytes, copied as they were: a NUL after each character.
+    fake = start(old)
+    outcome = migrate_legacy(fake, target)
+    assert outcome['moved'] == ['a_password'] and outcome['kept'] == [] and outcome['failed'] == []
+    assert fake.get(target, 'a_password') == 'secret88' and fake.legacy_get('a_password') == 'secret88'
+    assert migrate_legacy(fake, target)['kept'] == ['a_password']
+    # Saved again since, or changed in the old item only: the new item wins.
+    for blob in (b'saved-again', as_keyring('other'), b'secret88'):
+        fake = start(blob)
+        assert migrate_legacy(fake, target)['kept'] == ['a_password'] and fake.credentials[new][1] == blob
+    # Saved by the build that wrote UTF-8 to both: the same bytes, and right.
+    fake = start(b'secret88', old_blob=b'secret88')
+    assert migrate_legacy(fake, target)['kept'] == ['a_password']
+    assert fake.get(target, 'a_password') == 'secret88'
 
 
 # --- the Secret Service: SearchItems ------------------------------------------
@@ -282,20 +360,13 @@ def test_each_os_updates_an_old_item_in_keyrings_own_layout():
     assert mac.legacy_set('a_password', 'two') and mac.legacy_get('a_password') == 'two'
     assert mac.legacy_set('missing', 'x') is False and ('ScriptEngine', 'missing') not in mac.store
 
-    written = []
-
-    class Win(FakeWindows):
-        def _write(self, target, username, raw, comment, persist):
-            written.append((target, username, persist))
-            self.credentials[target] = (username, raw.decode('utf-8'), comment)
-
-    win = Win()
-    win.credentials['ScriptEngine'] = ('a_password', 'one', None)
-    win.credentials['b_password@ScriptEngine'] = ('b_password', 'two', None)
+    win = FakeWindows()
+    win.credentials['ScriptEngine'] = ('a_password', as_keyring('one'), None)
+    win.credentials['b_password@ScriptEngine'] = ('b_password', as_keyring('two'), None)
     assert win.legacy_set('a_password', 'A') and win.legacy_set('b_password', 'B')
     assert not win.legacy_set('c_password', 'C')
-    assert written == [('ScriptEngine', 'a_password', WindowsCredentials.CRED_PERSIST_ENTERPRISE),
-                       ('b_password@ScriptEngine', 'b_password', WindowsCredentials.CRED_PERSIST_ENTERPRISE)]
+    assert win.written == [('ScriptEngine', 'a_password', WindowsCredentials.CRED_PERSIST_ENTERPRISE),
+                           ('b_password@ScriptEngine', 'b_password', WindowsCredentials.CRED_PERSIST_ENTERPRISE)]
     assert win.legacy_get('a_password') == 'A' and win.legacy_get('b_password') == 'B'
 
     collection = FakeCollection()
@@ -459,10 +530,16 @@ def test_device_secrets_manager_legacy_commands_answer_json():
 # --- the real keychain ------------------------------------------------------------------
 
 REAL_MIGRATION_SCRIPT = r'''
-import json, sys, uuid
+import json, sys
 import keyring
-from ScriptEngine.secrets_store import (KeychainUnavailable, LEGACY_SERVICE, keychain_backend, legacy_reader,
-                                        migrate_legacy, mirror_legacy)
+from ScriptEngine import secrets_store
+from ScriptEngine.secrets_store import (KeychainUnavailable, keychain_backend, legacy_reader, migrate_legacy,
+                                        mirror_legacy)
+# A service of this test's own: on Windows, keyring moves the item that holds
+# the service's name, so "ScriptEngine" would touch this machine's passwords.
+LEGACY_SERVICE = 'ScriptEngine-test-' + sys.argv[1]
+secrets_store.LEGACY_SERVICE = LEGACY_SERVICE
+secrets_store.WindowsCredentials.LEGACY_SUFFIX = '@' + LEGACY_SERVICE
 names = ['e2-test-%s-%d_password' % (sys.argv[1], i) for i in range(2)]
 target = 'screenplan:test:%s:devices' % sys.argv[1]
 backend = keychain_backend({})
@@ -478,12 +555,15 @@ try:
     listed = [n for n in backend.legacy_names() if n in names]
     outcome = migrate_legacy(backend, target, legacy_reader(backend), names=names)
     kept = [keyring.get_password(LEGACY_SERVICE, n) for n in names]
-    changed = mirror_legacy(backend, names[0], 'changed', reader=legacy_reader(backend))
+    changed, rolled_back = [], []
+    for value in ('changed', 'changed2', 'ge\u00e4ndert'):
+        changed.append(mirror_legacy(backend, names[0], value, reader=legacy_reader(backend)))
+        rolled_back.append(keyring.get_password(LEGACY_SERVICE, names[0]) == value)
     deleted = mirror_legacy(backend, names[1], delete=True, reader=legacy_reader(backend))
     print(json.dumps({
         'listed': listed, 'moved': outcome['moved'], 'deleted': outcome['deletedOld'], 'failed': outcome['failed'],
-        'new': [backend.get(target, n) for n in names], 'kept': kept, 'mirrored': [changed, deleted],
-        'old': [keyring.get_password(LEGACY_SERVICE, n) for n in names],
+        'new': [backend.get(target, n) for n in names], 'kept': kept, 'mirrored': changed + [deleted],
+        'rolled_back': rolled_back, 'gone': keyring.get_password(LEGACY_SERVICE, names[1]) is None,
     }))
 finally:
     for name in names:
@@ -501,7 +581,7 @@ def test_the_real_keychain_copies_phase_0_items_and_keeps_them_current(tmp_path)
     if prefix is None:
         pytest.skip('no keychain to test here')
     script = tmp_path / 'real_migration.py'
-    script.write_text(REAL_MIGRATION_SCRIPT)
+    script.write_text(REAL_MIGRATION_SCRIPT, encoding='utf-8')
     env = dict(os.environ, HOME=str(tmp_path) if sys.platform.startswith('linux') else os.environ.get('HOME', ''))
     env.pop('SCREENPLAN_KEYCHAIN', None)
     if sys.platform.startswith('linux'):
@@ -515,8 +595,8 @@ def test_the_real_keychain_copies_phase_0_items_and_keeps_them_current(tmp_path)
     outcome = json.loads(completed.stdout.strip().splitlines()[-1])
     names = ['e2-test-%s-%d_password' % (tag, i) for i in range(2)]
     assert outcome == {'listed': names, 'moved': names, 'deleted': [], 'failed': [],
-                       'new': ['value 0', 'value 1'], 'kept': ['value 0', 'value 1'], 'mirrored': [True, True],
-                       'old': ['changed', None]}
+                       'new': ['value 0', 'value 1'], 'kept': ['value 0', 'value 1'], 'mirrored': [True] * 4,
+                       'rolled_back': [True] * 3, 'gone': True}
 
 
 def test_other_bundle_programs_on_macos_read_device_passwords_through_script_manager(tmp_path, monkeypatch):
