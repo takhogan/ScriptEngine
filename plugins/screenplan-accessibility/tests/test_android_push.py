@@ -10,11 +10,12 @@ then loses bytes and the phone refuses the file; the plugin's own push
 MD5 before uiautomator2 connects."""
 import hashlib
 import struct
+import types
 from collections import namedtuple
 
 import pytest
 
-from screenplan_accessibility import android
+from screenplan_accessibility import AccessibilityLocate, android
 
 SHORT_WRITE = 1000
 APK = bytes(range(256)) * 700  # 179,200 bytes, many DATA frames
@@ -206,7 +207,7 @@ def test_a_push_the_phone_refuses_is_an_error_naming_the_path():
 
 def test_connect_pushes_the_apk_before_uiautomator2_connects(monkeypatch):
     order = []
-    monkeypatch.setattr(android, 'ensure_server_apk', lambda serial: order.append(('push', serial)))
+    monkeypatch.setattr(android, 'ensure_server_apk', lambda serial, log=None: order.append(('push', serial)))
 
     class FakeU2:
         @staticmethod
@@ -233,3 +234,27 @@ def test_ensure_server_apk_pushes_uiautomator2s_own_apk(monkeypatch):
     assert shipped and shipped[:2] == b'PK'
     assert android.ensure_server_apk('emulator-5554') == 'pushed'
     assert phone.files[PATH] == shipped
+
+
+def test_the_run_log_says_whether_the_apk_was_pushed_and_its_size(monkeypatch):
+    """Through the action itself, which finds no element here."""
+    phone, lines = FakePhone(), []
+    u2 = types.SimpleNamespace(connect=lambda serial: types.SimpleNamespace(
+        dump_hierarchy=lambda compressed: '<hierarchy rotation="0" />'))
+    monkeypatch.setattr(android, '_u2', lambda: u2)
+    monkeypatch.setattr(android, '_adb_device', lambda serial: phone)
+    monkeypatch.setattr(android, '_server_apk_bytes', lambda: APK)
+    monkeypatch.setattr(android, '_apk_path_on_phone', lambda: PATH)
+    device = types.SimpleNamespace(kind='adb', serial='emulator-5554')
+    context = types.SimpleNamespace(device=lambda: device, log=lines.append, timeout_seconds=None)
+    for _ in range(2):
+        android.forget()
+        try:
+            AccessibilityLocate().run({'text': 'Login'}, context)
+            AccessibilityLocate().run({'text': 'Login'}, context)  # the same connection: nothing to say
+        finally:
+            android.forget()
+    assert [line for line in lines if 'u2.apk' in line] == [
+        'pushed u2.apk to the phone at /data/local/tmp/u2.apk (179200 bytes)',
+        'u2.apk is already on the phone at /data/local/tmp/u2.apk (179200 bytes), not pushed',
+    ]

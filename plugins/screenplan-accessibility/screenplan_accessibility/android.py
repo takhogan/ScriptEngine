@@ -132,13 +132,15 @@ def _phone_file(device, remote_path):
     return info.size, digest if len(digest) == 32 and all(c in '0123456789abcdef' for c in digest) else None
 
 
-def push_server_apk(device, data, remote_path):
+def push_server_apk(device, data, remote_path, log=None):
     """Makes the phone's `remote_path` hold `data` (u2.apk), pushing it whole
-    only when it does not already; checks it after. Answers 'present' or
-    'pushed', or raises AndroidUnavailable."""
+    only when it does not already; checks it after, and says which to `log`.
+    Answers 'present' or 'pushed', or raises AndroidUnavailable."""
+    log = log or (lambda *parts, **_: None)
     want = hashlib.md5(data).hexdigest()
     size, digest = _phone_file(device, remote_path)
     if size == len(data) and digest in (want, None):
+        log('u2.apk is already on the phone at {} ({} bytes), not pushed'.format(remote_path, size))
         return 'present'
     if size is not None:
         # A half-pushed file (or a directory) at the path: the phone refuses a SEND over some of them.
@@ -151,6 +153,7 @@ def push_server_apk(device, data, remote_path):
     if size != len(data) or digest not in (want, None):
         raise AndroidUnavailable('u2.apk on the phone at {} is not the file pushed ({} bytes, md5 {}; expected {} bytes, md5 {})'.format(
             remote_path, size, digest, len(data), want))
+    log('pushed u2.apk to the phone at {} ({} bytes)'.format(remote_path, size))
     return 'pushed'
 
 
@@ -159,38 +162,39 @@ def _adb_device(serial):
     return adbutils.adb.device(serial)
 
 
-def ensure_server_apk(serial):
+def ensure_server_apk(serial, log=None):
     """u2.apk on the phone, whole, before uiautomator2 connects (see the module's docstring)."""
     data = _server_apk_bytes()
     if data is None:
         return None  # an older uiautomator2 that installs its server another way
-    return push_server_apk(_adb_device(serial), data, _apk_path_on_phone())
+    return push_server_apk(_adb_device(serial), data, _apk_path_on_phone(), log)
 
 
-def connect(serial):
-    """uiautomator2's device for an adb serial, kept for the process."""
+def connect(serial, log=None):
+    """uiautomator2's device for an adb serial, kept for the process. `log` is a
+    plugin context's log."""
     if not serial:
         raise AndroidUnavailable('the device has no adb serial')
     with _lock:
         device = _connections.get(serial)
         if device is None:
             u2 = _u2()
-            ensure_server_apk(serial)
+            ensure_server_apk(serial, log)
             device = _connections[serial] = u2.connect(serial)
         return device
 
 
-def dump(serial):
+def dump(serial, log=None):
     """The phone's current window hierarchy, as uiautomator XML."""
-    device = connect(serial)
+    device = connect(serial, log)
     try:
         return device.dump_hierarchy(compressed=False)
     except TypeError:  # an older uiautomator2 without the keyword
         return device.dump_hierarchy()
 
 
-def load(serial):
-    return tree.from_uiautomator_xml(dump(serial))
+def load(serial, log=None):
+    return tree.from_uiautomator_xml(dump(serial, log))
 
 
 def forget(serial=None):

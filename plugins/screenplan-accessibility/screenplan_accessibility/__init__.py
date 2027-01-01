@@ -90,7 +90,7 @@ def choose_source(source, device):
                                    'and this Windows machine\'s screen'.format(device.kind))
 
 
-def read_tree(source, device, query):
+def read_tree(source, device, query, log=None):
     if source == 'file':
         path = os.environ[TREE_FILE_ENV]
         with open(path, 'r', encoding='utf-8') as handle:
@@ -98,7 +98,7 @@ def read_tree(source, device, query):
     if source == 'uiautomator2':
         from . import android
         try:
-            return android.load(device.serial)
+            return android.load(device.serial, log)
         except android.AndroidUnavailable as e:
             raise AccessibilityUnavailable(str(e)) from e
     if source == 'uia':
@@ -151,7 +151,7 @@ class AccessibilityLocate(ActionPlugin):
         reads = 0
         while True:
             try:
-                root = read_tree(source, device, query)
+                root = read_tree(source, device, query, context.log)
             except AccessibilityUnavailable as e:
                 return self._unavailable(action_data, str(e))
             reads += 1
