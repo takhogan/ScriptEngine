@@ -1,8 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (C) 2024-2026 ScriptEngine Contributors
+import logging
 import os
+import subprocess
 import sys
 import types
+import warnings
 
 import cv2
 import numpy as np
@@ -200,3 +203,148 @@ def test_outside_a_frozen_build_paddle_finds_its_libraries_itself(fake_paddle, m
     monkeypatch.delenv('FLAGS_mklml_dir', raising=False)
     ImageToTextActionHelper.get_paddle_ocr('small')
     assert 'FLAGS_mklml_dir' not in os.environ
+
+
+# The controller marks a run ERROR when the engine writes anything to stderr, so a
+# passing read must write nothing there, and a failing one must.
+
+@pytest.fixture
+def paddlex_logger():
+    """The logger as it is in a new process: no handler yet."""
+    logger = logging.getLogger('paddlex')
+    saved = logger.handlers[:], logger.level, logger.propagate
+    logger.handlers[:] = []
+    yield logger
+    logger.handlers[:], logger.level, logger.propagate = saved
+
+
+@pytest.fixture
+def run_log(monkeypatch):
+    """The run log's lines, as (message, level)."""
+    lines = []
+    logger = types.SimpleNamespace(log=lambda message, level='info': lines.append((message, level)))
+    monkeypatch.setattr(helper_mod.ScriptLogger, 'get_logger', staticmethod(lambda: logger))
+    return lines
+
+
+def set_up_logger_like_paddlex(logger):
+    """What paddlex.utils.logging does on import."""
+    logger.setLevel(logging.INFO)
+    logger.propagate = False
+    if not logger.hasHandlers():
+        logger.addHandler(logging.StreamHandler(sys.stderr))
+
+
+def test_what_paddle_prints_while_a_model_loads_stays_off_stderr(fake_paddle, paddlex_logger, run_log, capfd, monkeypatch):
+    class TalkingPaddleOCR(FakePaddleOCR):
+        def __init__(self, **kwargs):
+            super().__init__(**kwargs)
+            set_up_logger_like_paddlex(paddlex_logger)
+            paddlex_logger.info('Creating model: %s', ('det', None))
+            # paddle.utils.cpp_extension's find_ccache_home, with a command that prints
+            # to stderr as Windows' `where` does.
+            try:
+                subprocess.check_output(['where' if os.name == 'nt' else 'which', 'ccache'])
+            except Exception:
+                pass
+            warnings.warn('No ccache found. Please be aware that recompiling all source files may be required. ')
+
+    real_check_output = subprocess.check_output
+
+    def noisy_where(command, **kwargs):
+        script = 'import sys; sys.stderr.write("INFO: Could not find files"); sys.exit(1)'
+        return real_check_output([sys.executable, '-c', script], **kwargs)
+
+    monkeypatch.setattr(subprocess, 'check_output', noisy_where)
+    monkeypatch.setitem(sys.modules, 'paddleocr', types.SimpleNamespace(PaddleOCR=TalkingPaddleOCR))
+    with warnings.catch_warnings():
+        warnings.simplefilter('always')
+        # pytest records warnings; a run prints them.
+        warnings.showwarning = lambda message, *_, **__: print(message, file=sys.stderr)
+        ImageToTextActionHelper.get_paddle_ocr('small')
+
+    assert capfd.readouterr().err == ''
+    assert ("paddlex INFO: Creating model: ('det', None)", 'debug') in run_log
+    assert subprocess.check_output is noisy_where
+
+
+def test_paddlex_warnings_go_to_the_run_log_and_errors_to_stderr(paddlex_logger, run_log, capfd):
+    helper_mod.route_paddlex_log()
+    set_up_logger_like_paddlex(paddlex_logger)
+    paddlex_logger.warning('Resized image size (5120x2880) exceeds max_side_limit of 4000.')
+    assert capfd.readouterr().err == ''
+    assert run_log == [('paddlex WARNING: Resized image size (5120x2880) exceeds max_side_limit of 4000.', 'error')]
+
+    try:
+        raise ValueError('bad weights')
+    except ValueError:
+        paddlex_logger.exception('model failed')
+    err = capfd.readouterr().err
+    assert 'paddlex ERROR: model failed' in err and 'ValueError: bad weights' in err
+
+
+def test_a_host_programs_own_paddlex_logging_is_kept(paddlex_logger):
+    own = logging.NullHandler()
+    paddlex_logger.addHandler(own)
+    helper_mod.route_paddlex_log()
+    assert paddlex_logger.handlers == [own]
+
+
+def test_only_the_ccache_lookup_is_quiet(capfd):
+    failing = [sys.executable, '-c', 'import sys; sys.stderr.write("real error"); sys.exit(1)']
+    with helper_mod.quiet_ccache_lookup():
+        with pytest.raises(subprocess.CalledProcessError):
+            subprocess.check_output(failing)
+        with pytest.warns(UserWarning, match='something else'):
+            warnings.warn('something else')
+    assert 'real error' in capfd.readouterr().err
+
+
+def test_a_paddle_failure_is_raised_and_undoes_the_patch(fake_paddle, paddlex_logger, monkeypatch):
+    def broken(**kwargs):
+        raise RuntimeError('cannot load inference.pdiparams')
+
+    monkeypatch.setitem(sys.modules, 'paddleocr', types.SimpleNamespace(PaddleOCR=broken))
+    before = subprocess.check_output
+    with pytest.raises(RuntimeError, match='cannot load'):
+        ImageToTextActionHelper.get_paddle_ocr('small')
+    assert subprocess.check_output is before
+    assert helper_mod._paddle_ocrs == {}
+
+
+REAL_READ = '''
+import sys
+import cv2, numpy as np
+from ScriptEngine.helpers.image_to_text_action_helper import ImageToTextActionHelper
+engine, size = sys.argv[1:]
+image = np.full((60, 420, 3), 255, np.uint8)
+cv2.putText(image, 'Deep Lode 6500', (20, 42), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (0, 0, 0), 2)
+action = {'actionData': {'conversionEngine': engine, 'characterWhiteList': '', 'modelSize': size}}
+print('READ', ImageToTextActionHelper.run_paddle_ocr(action, image)[0][0])
+if size == 'small':
+    # Over PaddleX's 4000 px limit: it warns.
+    ImageToTextActionHelper.run_paddle_ocr(action, np.full((64, 4200, 3), 255, np.uint8))
+'''
+
+
+@pytest.mark.parametrize('engine, size', [
+    ('paddleOCR', 'small'), ('paddleOCR', 'medium'), ('paddleOCR', 'high'), ('easyOCR', ''),
+])
+def test_a_cold_real_read_writes_nothing_to_stderr(engine, size, tmp_path):
+    """A new process for each, since Paddle and its models print as they load."""
+    pytest.importorskip('paddleocr')
+    if ImageToTextActionHelper.paddle_model_dir() is None and not os.environ.get('SCREENPLAN_PADDLE_REAL_DOWNLOAD'):
+        pytest.fail('No PaddleOCR models: run setup/setup_paddle_models.py with the venv python')
+    env = dict(os.environ, PYTHONUTF8='1')
+    env['PYTHONPATH'] = os.pathsep.join([os.path.dirname(SETUP_DIR), env.get('PYTHONPATH', '')])
+    if os.name != 'nt':
+        # A `which` that prints on a miss, as Windows' `where` and some Linux ones do.
+        which = tmp_path / 'which'
+        which.write_text('#!/bin/sh\necho "INFO: Could not find files for the given pattern(s)." >&2\nexit 1\n')
+        which.chmod(0o755)
+        env['PATH'] = str(tmp_path) + os.pathsep + env['PATH']
+    run = subprocess.run([sys.executable, '-c', REAL_READ, engine, size], env=env, capture_output=True,
+                         encoding='utf-8', timeout=300)
+    assert run.returncode == 0, run.stderr
+    assert 'READ Deep Lode 6500' in run.stdout.replace('DeepLode', 'Deep Lode')
+    assert run.stderr == ''

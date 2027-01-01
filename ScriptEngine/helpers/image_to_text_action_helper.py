@@ -1,8 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (C) 2024-2026 ScriptEngine Contributors
+import contextlib
+import logging
 import os
+import subprocess
 import sys
 import threading
+import warnings
 
 import numpy as np
 import cv2
@@ -34,6 +38,60 @@ PADDLE_MODELS = {
 # Paddle and its models (2-3.5 s cold).
 _paddle_ocrs = {}
 _paddle_lock = threading.Lock()
+
+
+class PaddleLogHandler(logging.Handler):
+    """PaddleX's log messages, sorted by level: errors go to stderr, which makes the
+    controller mark the run ERROR, and the rest to the run's log. PaddleX's own
+    handler prints every level to stderr, so each passing run was marked ERROR for
+    "Creating model: ..." (INFO), and would be for a capture over 4000 px wide or
+    high, which PaddleX shrinks with a WARNING."""
+
+    def emit(self, record):
+        try:
+            message = '{} {}: {}'.format(record.name, record.levelname, self.format(record))
+            if record.levelno >= logging.ERROR:
+                print(message, file=sys.stderr, flush=True)
+            else:
+                # A warning is kept at every log level, like an error.
+                ScriptLogger.get_logger().log(
+                    message, level='error' if record.levelno >= logging.WARNING else 'debug'
+                )
+        except Exception:
+            self.handleError(record)
+
+
+def route_paddlex_log():
+    """Gives PaddleX's logger our handler. Call it before paddlex is imported: paddlex
+    adds its stderr handler only to a logger that has none. A program that uses the
+    engine as a library and set up this logger itself keeps its own setup."""
+    paddlex_logger = logging.getLogger('paddlex')
+    if not paddlex_logger.handlers:
+        paddlex_logger.addHandler(PaddleLogHandler())
+
+
+@contextlib.contextmanager
+def quiet_ccache_lookup():
+    """Keeps paddle's search for ccache off stderr while paddle is imported.
+
+    paddle looks for ccache, a compiler cache it only uses to build C++ extensions,
+    each time it is imported. Without one it warns "No ccache found", and the command
+    it searches with prints too, straight to our stderr: Windows' `where` says "INFO:
+    Could not find files for the given pattern(s)." Only that warning and that one
+    command are silenced; any other check_output call passes through unchanged."""
+    warnings.filterwarnings('ignore', message='No ccache found', category=UserWarning)
+    check_output = subprocess.check_output
+
+    def check_output_quiet_for_ccache(*args, **kwargs):
+        if args and args[0] in (['where', 'ccache'], ['which', 'ccache']):
+            kwargs.setdefault('stderr', subprocess.DEVNULL)
+        return check_output(*args, **kwargs)
+
+    subprocess.check_output = check_output_quiet_for_ccache
+    try:
+        yield
+    finally:
+        subprocess.check_output = check_output
 
 
 class ImageToTextActionHelper:
@@ -271,23 +329,26 @@ class ImageToTextActionHelper:
             model_size, det_model, rec_model, model_dir or "Paddle's own cache"
         ), level='debug')
         ImageToTextActionHelper.set_frozen_paddle_lib_path()
-        from paddleocr import PaddleOCR
-        paddle_ocr = PaddleOCR(
-            text_detection_model_name=det_model,
-            text_recognition_model_name=rec_model,
-            use_doc_orientation_classify=False,
-            use_doc_unwarping=False,
-            use_textline_orientation=False,
-            device='cpu',
-            # oneDNN off: on x86 (Linux, and so Windows hosts) paddlepaddle 3.3.1's oneDNN
-            # executor fails every read with "ConvertPirAttribute2RuntimeAttribute not
-            # support [pir::ArrayAttribute<pir::DoubleAttribute>]". Without it each size
-            # reads at about the Mac's speed (x86 Linux, 4 threads, 2026-12-31: small
-            # 0.12 s, medium 0.27 s, high 0.53 s a line). Arm Macs never used oneDNN.
-            enable_mkldnn=False,
-            cpu_threads=max(1, min(4, os.cpu_count() or 1)),
-            **model_dirs
-        )
+        route_paddlex_log()
+        # paddle itself is imported while the first model is created.
+        with quiet_ccache_lookup():
+            from paddleocr import PaddleOCR
+            paddle_ocr = PaddleOCR(
+                text_detection_model_name=det_model,
+                text_recognition_model_name=rec_model,
+                use_doc_orientation_classify=False,
+                use_doc_unwarping=False,
+                use_textline_orientation=False,
+                device='cpu',
+                # oneDNN off: on x86 (Linux, and so Windows hosts) paddlepaddle 3.3.1's oneDNN
+                # executor fails every read with "ConvertPirAttribute2RuntimeAttribute not
+                # support [pir::ArrayAttribute<pir::DoubleAttribute>]". Without it each size
+                # reads at about the Mac's speed (x86 Linux, 4 threads, 2026-12-31: small
+                # 0.12 s, medium 0.27 s, high 0.53 s a line). Arm Macs never used oneDNN.
+                enable_mkldnn=False,
+                cpu_threads=max(1, min(4, os.cpu_count() or 1)),
+                **model_dirs
+            )
         _paddle_ocrs[model_size] = paddle_ocr
         script_logger.log('PaddleOCR {} initialized'.format(model_size), level='debug')
         return paddle_ocr
