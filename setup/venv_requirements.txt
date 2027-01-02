@@ -67,6 +67,6 @@ zipp
 # ScreenPlan's own packages, which setup.py used to pin. The controller's
 # bundle needs screenplan-client-local-interface (--screen-plan-server-attached).
 # For local dev: pip install -e ../../packages/screenplan-contracts -e ../../packages/screenplan-contracts-py
-screenplan-contracts-schemas @ git+https://github.com/takhogan/screenplan-contracts.git@e3edbebeba21b2c4861b18834a7b081bf1a61051
+screenplan-contracts-schemas @ git+https://github.com/takhogan/screenplan-contracts.git@c0a82fc7251e08c02d865d9453aa6ca25b58bb1d
 screenplan-contracts @ git+https://github.com/takhogan/screenplan-contracts-py.git@ed3fb5e2b6991e22ca2531e52c92afdc46f2bb7d
 screenplan-client-local-interface @ git+https://github.com/takhogan/screenplan-client-local-interface.git@main
