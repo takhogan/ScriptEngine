@@ -17,6 +17,9 @@ MouseInfo
 mss
 networkx
 numpy
+# Each OpenCV loads one exact version of Cisco's OpenH264 (4.10 to 4.13: 1.8.0),
+# the log video's encoder on Windows. Move this together with OPENH264 in the
+# controller's src/host/openH264.mjs (docs/openh264.md there).
 opencv-contrib-python==4.10.0.84
 packaging
 # paddlepaddle 3.3.1 has wheels for Python 3.10 to 3.13 only. On 3.14 the rest

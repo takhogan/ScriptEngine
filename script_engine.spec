@@ -60,6 +60,18 @@ if _pikvm_lib_problem:
     else:
         raise SystemExit('script_engine.spec: ' + _pikvm_lib_problem)
 
+# OpenCV the same way, on Windows: there another version can't use the log video's
+# encoder. A Mac build only says so: it encodes with the system's own.
+# SCREENPLAN_BUILD_ANY_OPENCV=1 builds with another, for a local test build only.
+import cv2 as _cv2
+_opencv_problem = _pins.opencv_problem(
+    os.path.join(os.getcwd(), 'setup', 'venv_requirements.txt'), _cv2.__version__)
+if _opencv_problem:
+    if sys.platform != 'win32' or os.environ.get('SCREENPLAN_BUILD_ANY_OPENCV') == '1':
+        print('script_engine.spec: building anyway: ' + _opencv_problem)
+    else:
+        raise SystemExit('script_engine.spec: ' + _opencv_problem)
+
 def package_metadata(*packages):
     """dist-info for packages that read their own version at import time.
 

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (C) 2024-2026 ScriptEngine Contributors
-"""script_engine.spec refuses to build with a pikvm_lib other than the pinned one
-(setup/pinned_packages.py)."""
+"""script_engine.spec refuses to build with a pikvm_lib or an OpenCV other than the
+pinned one (setup/pinned_packages.py)."""
 
 import importlib.util
 import json
@@ -75,3 +75,32 @@ def test_no_url_pin_means_no_check(monkeypatch, tmp_path):
 def test_the_real_requirements_pin_pikvm_lib_to_an_archive():
     assert pins.pinned_url(SETUP / 'venv_requirements.txt', 'pikvm_lib').startswith(
         'https://github.com/takhogan/pikvm-lib/archive/')
+
+
+@pytest.fixture
+def opencv_requirements(tmp_path):
+    path = tmp_path / 'venv_requirements.txt'
+    path.write_text('numpy\n# opencv-contrib-python==1.0.0.1\nopencv-contrib-python==4.10.0.84 ; python_version > "3"\n')
+    return path
+
+
+def test_the_pinned_opencv_passes(opencv_requirements):
+    assert pins.opencv_problem(opencv_requirements, '4.10.0') is None
+
+
+@pytest.mark.parametrize('found', ['5.0.0', '4.11.0', '4.1.0'])
+def test_another_opencv_is_refused(opencv_requirements, found):
+    problem = pins.opencv_problem(opencv_requirements, found)
+    assert found in problem and '4.10.0.84' in problem and 'pip install -r' in problem
+
+
+def test_no_opencv_pin_means_no_check(tmp_path):
+    path = tmp_path / 'venv_requirements.txt'
+    path.write_text('opencv-contrib-python\n')
+    assert pins.opencv_problem(path, '5.0.0') is None
+
+
+def test_the_real_requirements_pin_an_opencv_that_loads_openh264_1_8_0():
+    """4.10 to 4.13 load it. Another needs the controller's OPENH264 to move too."""
+    major, minor = pins.pinned_version(SETUP / 'venv_requirements.txt', 'opencv-contrib-python').split('.')[:2]
+    assert major == '4' and 10 <= int(minor) <= 13
