@@ -32,3 +32,7 @@ paddle_models/
 *.egg-info/
 build/
 dist/
+
+# Cisco's OpenH264 DLL, which a developer may drop into bin/ for the log video on
+# Windows: it is never committed (its patent licence needs a separate download).
+bin/*openh264*

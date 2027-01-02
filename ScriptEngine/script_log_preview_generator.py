@@ -15,9 +15,11 @@ from ScriptEngine.common.constants.script_engine_constants import resolve_data_p
 from ScriptEngine.common.logging.log_overlay import is_overlay_path, render_overlay_file
 
 # The engine's own bin/, wherever it is started from: the controller starts it in
-# the controller's folder. OpenCV's ffmpeg looks on the PATH for the H.264 encoder
-# there (openh264-1.8.0-win64.dll, the one OpenCV 4.10 wants) and without it says
-# "Failed to load OpenH264 library" and "Incorrect library version loaded".
+# the controller's folder. OpenCV's ffmpeg looks on the PATH for Cisco's H.264
+# encoder (openh264-1.8.0-win64.dll, the one OpenCV 4.10 wants) and without it says
+# "Failed to load OpenH264 library" and "Incorrect library version loaded". This
+# repository doesn't carry that DLL: the controller downloads it when the user turns
+# it on and puts its own folder on the PATH, and a developer can drop it in bin/.
 bin_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'bin')
 os.environ["PATH"] += os.pathsep + bin_path
 

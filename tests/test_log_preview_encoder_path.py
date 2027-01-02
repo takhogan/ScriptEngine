@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (C) 2024-2026 ScriptEngine Contributors
-"""The log video's H.264 encoder on Windows, bin/openh264-1.8.0-win64.dll, is found
-through the PATH, whatever folder the preview generator is started in."""
+"""The engine's bin/, where a developer can put the log video's H.264 encoder on
+Windows (Cisco's openh264-1.8.0-win64.dll, which this repository doesn't carry), is
+on the PATH whatever folder the preview generator is started in."""
 import os
 import subprocess
 import sys
