@@ -14,7 +14,13 @@ except ImportError:
 from ScriptEngine.common.constants.script_engine_constants import resolve_data_path
 from ScriptEngine.common.logging.log_overlay import is_overlay_path, render_overlay_file
 
-bin_path = os.path.abspath("bin")
+# The engine's own bin/, wherever it is started from: the controller starts it in
+# the controller's folder. OpenCV's ffmpeg looks on the PATH for Cisco's H.264
+# encoder (openh264-1.8.0-win64.dll, the one OpenCV 4.10 wants) and without it says
+# "Failed to load OpenH264 library" and "Incorrect library version loaded". This
+# repository doesn't carry that DLL: the controller downloads it when the user turns
+# it on and puts its own folder on the PATH, and a developer can drop it in bin/.
+bin_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'bin')
 os.environ["PATH"] += os.pathsep + bin_path
 
 class ScriptLogPreviewGenerator:
@@ -148,6 +154,15 @@ class ScriptLogPreviewGenerator:
             cv2.putText(image, line, (position[0], y), font, font_scale, color, thickness)
 
     @staticmethod
+    def even_size(width, height):
+        """The size rounded up to even numbers, which H.264's usual 4:2:0 colour needs.
+
+        With an odd size some encoders drop the last row or column, and others
+        write a file that not every player can decode.
+        """
+        return width + width % 2, height + height % 2
+
+    @staticmethod
     def resize_with_padding(image, target_width, target_height):
         """
         Resize an image while keeping the aspect ratio intact. Add padding if necessary to match the target dimensions.
@@ -156,6 +171,12 @@ class ScriptLogPreviewGenerator:
 
         if target_width == width and target_height == height:
             return image
+
+        missing_width, missing_height = target_width - width, target_height - height
+        if missing_width in (0, 1) and missing_height in (0, 1):
+            # One pixel short of the target (see even_size): repeat the last row or
+            # column. Rescaling for it would blur the whole picture.
+            return cv2.copyMakeBorder(image, 0, missing_height, 0, missing_width, cv2.BORDER_REPLICATE)
 
         aspect_ratio_image = width / height
         aspect_ratio_target = target_width / target_height
@@ -203,7 +224,7 @@ class ScriptLogPreviewGenerator:
             raise RuntimeError(
                 "Could not read any valid image from image_paths. Check that post_file paths exist and are valid images."
             )
-        height, width, layers = first_image.shape
+        width, height = ScriptLogPreviewGenerator.even_size(first_image.shape[1], first_image.shape[0])
 
         # avc1 is the MP4-friendly H.264 tag; 'H264' triggers fallback warnings on some builds
         fourcc = cv2.VideoWriter_fourcc(*'avc1')

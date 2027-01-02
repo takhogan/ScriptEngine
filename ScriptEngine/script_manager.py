@@ -1,5 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (C) 2024-2026 ScriptEngine Contributors
+import sys
+
+# `script_manager secrets ...`: the controller's local secrets (E2) go through
+# this program, the one that reads them in a run, so macOS sees one program
+# create and read every item and never asks. Dispatched before the engine's
+# imports, which are slow and read --data-root from sys.argv.
+if __name__ == '__main__' and len(sys.argv) > 1 and sys.argv[1] == 'secrets':
+    from ScriptEngine.cli import main as _cli_main
+    sys.exit(_cli_main(sys.argv[1:]))
+
 
 import time
 import functools
@@ -225,9 +235,10 @@ def load_and_run(script_name, script_id, timeout, constants=None, start_time=Non
     (write_run_result_file)."""
     import datetime
     import os
-    from ScriptEngine.common import secret_gate
+    from ScriptEngine.common import secret_gate, secret_errors
     run_folder = script_logger.get_log_folder()
     secret_gate.configure(approved_secrets)
+    secret_errors.reset()
     run_record = {
         'script_name': script_name,
         'run_id': script_id,
@@ -256,6 +267,7 @@ def load_and_run(script_name, script_id, timeout, constants=None, start_time=Non
         run_record['ended_at'] = datetime.datetime.now(datetime.timezone.utc)
         write_root_outputs(run_folder, run_record)
         write_run_result_file(run_folder, run_record)
+        secret_errors.write(run_folder)
 
 
 def check_run_bindings(device_controller, script_object, system_script, workspace):
@@ -563,7 +575,8 @@ def main():
     import datetime
     import traceback
     multiprocessing.freeze_support()
-    multiprocessing.set_start_method('spawn')
+    # force: Python 3.14's freeze_support has already set the default one.
+    multiprocessing.set_start_method('spawn', force=True)
     try:
         import argparse
         parser = argparse.ArgumentParser(description='Script Manager CLI')

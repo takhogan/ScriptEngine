@@ -1,0 +1,65 @@
+[
+ {
+  "actions": [
+   {
+    "actionName": "pluginAction",
+    "actionGroup": 1,
+    "actionLabel": null,
+    "rowIndex": 0,
+    "actionIndex": 0,
+    "childGroups": [
+     {
+      "srcGroup": 1,
+      "destGroup": 2,
+      "destRowIndex": 1,
+      "destActionIndex": 0,
+      "type": "firstMatch"
+     }
+    ],
+    "parentGroups": [],
+    "actionData": {
+     "plugin": "httpRequest",
+     "targetSystem": "none",
+     "outputVarName": "response",
+     "params": {
+      "method": "GET",
+      "url": "{base_url}/bearer",
+      "auth": "bearer",
+      "secretName": "demo-token",
+      "extract": "{\"authenticated\": \"/authenticated\", \"echoedToken\": \"/token\"}"
+     },
+     "pluginSchema": null,
+     "pluginVersion": "0.1.0",
+     "postActionDelay": "0"
+    }
+   }
+  ],
+  "actionRowIndex": 0,
+  "rowID": 0
+ },
+ {
+  "actions": [
+   {
+    "actionName": "variableAssignment",
+    "actionGroup": 2,
+    "actionLabel": null,
+    "rowIndex": 1,
+    "actionIndex": 0,
+    "childGroups": [],
+    "parentGroups": [
+     1
+    ],
+    "actionData": {
+     "targetSystem": "none",
+     "outputVarName": "status",
+     "inputExpression": "response['status']",
+     "inputParser": "eval",
+     "setIfNull": false,
+     "postActionDelay": "0"
+    }
+   }
+  ],
+  "actionRowIndex": 1,
+  "rowID": 1
+ }
+]

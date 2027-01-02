@@ -36,18 +36,23 @@ class SecretApprovalRequired(RunStopRequired):
     filename = NEEDS_APPROVAL_FILENAME
     summary = 'needs approval'
 
-    def __init__(self, secret, action, script=None):
+    def __init__(self, secret, action, script=None, plugin=None):
         self.secret = secret
+        self.plugin = plugin
         super().__init__(
-            'secret {!r} needs the user\'s approval for this run ({})'.format(secret, action), action, script)
+            'secret {!r} needs the user\'s approval for this run ({}{})'.format(
+                secret, action, ', plugin {}'.format(plugin) if plugin else ''), action, script)
 
     def to_dict(self):
-        return {
+        document = {
             'status': NEEDS_APPROVAL,
             'secret': self.secret,
             'script': self.script,
             'action': self.action,
         }
+        if self.plugin:
+            document['plugin'] = self.plugin
+        return document
 
 
 def configure(approved_secrets):
@@ -58,6 +63,15 @@ def configure(approved_secrets):
 
 def approved_secrets():
     return _approved_secrets
+
+
+def check_secret(secret_name, action_label, plugin=None):
+    """Raises SecretApprovalRequired when the gate is on and does not let
+    `secret_name` through. `action_label` is the action's label
+    (pluginAction-4); `plugin` the plugin that would read it."""
+    if _approved_secrets is None or secret_name in _approved_secrets:
+        return
+    raise SecretApprovalRequired(secret_name, action_label, plugin=plugin)
 
 
 def check_get_secret(action):

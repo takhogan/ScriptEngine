@@ -32,29 +32,90 @@ from ScriptEngine.secrets_store import (  # noqa: E402  (re-exported: the names 
 
 
 class SecretUnavailable(Exception):
-    """A secret the provider could not read or write."""
+    """A secret the provider could not read or write. `reason`, when the
+    controller said why (common/secret_errors.py REASONS), else None."""
+
+    def __init__(self, message, reason=None):
+        super().__init__(message)
+        self.reason = reason
 
 
 class ControllerSecretsProvider:
-    """Secrets from the controller (--screen-plan-server-attached)."""
+    """Secrets of a run the controller started (--screen-plan-server-attached).
+
+    This host's own secrets first: the keychain in the namespace the
+    controller passes (SCREENPLAN_SECRETS_NAMESPACE: ``screenplan``, or
+    ``screenplan:<installation id>`` for an extra environment), then
+    SCREENPLAN_SECRET_<NAME> and $SCREENPLAN_SECRETS_DIR, the routes of a host
+    with no keychain. Then the account's, through the controller. A local
+    secret wins over an account secret of the same name (the workspace plan,
+    "Signing in later, and signing out"), so a secret can stay on one host.
+    """
 
     name = 'controller'
 
-    def __init__(self, api_client=None):
+    def __init__(self, api_client=None, local_store=None, environ=None):
         if api_client is None:
             from ScriptEngine.clients.screenplan_api import ScreenPlanAPI
             api_client = ScreenPlanAPI()
         self.api_client = api_client
+        self.environ = os.environ if environ is None else environ
+        self._local_store = local_store
+        # Where the last secret came from: 'host' or 'account', for the run log.
+        self.last_source = None
+
+    @property
+    def local_store(self):
+        if self._local_store is None:
+            try:
+                self._local_store = SecretsStore(environ=self.environ)
+            except ValueError:
+                self._local_store = False
+        return self._local_store or None
+
+    def _local_value(self, secret_name):
+        store = self.local_store
+        if store is None:
+            return None
+        try:
+            value, _where = store.lookup(secret_name)
+        except Exception:
+            return None
+        return value
 
     def get_secret(self, secret_name):
+        value = self._local_value(secret_name)
+        if value is not None:
+            self.last_source = 'host'
+            return value
         from ScriptEngine.clients.screenplan_api import ScreenPlanAPIRequest
         response = self.api_client.send_request(ScreenPlanAPIRequest(
             method='GET', path=f'getUserSecret/{secret_name}', payload={}))
         if response is None:
-            raise SecretUnavailable('the controller did not answer for secret {}'.format(secret_name))
+            # The controller's typed reason (its getUserSecret), when it gave one.
+            body = getattr(self.api_client, 'last_error_body', None)
+            reason = body.get('reason') if isinstance(body, dict) and isinstance(body.get('reason'), str) else None
+            raise SecretUnavailable('the controller could not read secret {}{}'.format(
+                secret_name, ' ({})'.format(reason) if reason else ''), reason=reason)
+        self.last_source = 'account'
         return response.get('secret')
 
     def update_secret(self, secret_name, value):
+        # A secret this host keeps in its keychain is updated there; any other
+        # goes to the account, as before.
+        store = self.local_store
+        if store is not None:
+            try:
+                held = store.backend.get(store.namespace.name, secret_name)
+            except Exception:
+                held = None
+            if held is not None:
+                try:
+                    store.set(secret_name, value)
+                    return
+                except (KeychainUnavailable, KeychainError, ValueError, TypeError) as e:
+                    raise SecretUnavailable('could not update secret {} in this host\'s keychain: {}'.format(
+                        secret_name, e)) from e
         from ScriptEngine.clients.screenplan_api import ScreenPlanAPIRequest
         response = self.api_client.send_request(ScreenPlanAPIRequest(
             method='POST', path='updateUserSecret', payload={'secretName': secret_name, 'secretValue': value}))
@@ -71,6 +132,8 @@ class LocalSecretsProvider:
     def __init__(self, environ=None, store=None):
         self.environ = os.environ if environ is None else environ
         self._store = store
+        # Where the last secret came from: keychain, environment or directory.
+        self.last_source = None
 
     @property
     def store(self):
@@ -81,6 +144,7 @@ class LocalSecretsProvider:
     def get_secret(self, secret_name):
         value, where = self.store.lookup(secret_name)
         if value is not None:
+            self.last_source = where
             return value
         raise SecretUnavailable('secret {} was not found: {}'.format(secret_name, '; '.join(where)))
 

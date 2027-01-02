@@ -1,0 +1,107 @@
+[
+ {
+  "actions": [
+   {
+    "actionName": "pluginAction",
+    "actionGroup": 1,
+    "actionLabel": null,
+    "rowIndex": 0,
+    "actionIndex": 0,
+    "childGroups": [
+     {
+      "srcGroup": 1,
+      "destGroup": 2,
+      "destRowIndex": 1,
+      "destActionIndex": 0,
+      "type": "firstMatch"
+     }
+    ],
+    "parentGroups": [],
+    "actionData": {
+     "plugin": "browserSteps",
+     "targetSystem": "none",
+     "outputVarName": "signin",
+     "params": {
+      "url": "{base_url}/login",
+      "session": "shop",
+      "steps": [
+       {
+        "do": "fill",
+        "selector": "#user",
+        "value": "{user}"
+       },
+       {
+        "do": "fill",
+        "selector": "#password",
+        "secret": "DEMO_PASSWORD"
+       },
+       {
+        "do": "click",
+        "selector": "role=button[name=\"Sign in\"]"
+       },
+       {
+        "do": "waitForUrl",
+        "url": "**/orders"
+       },
+       {
+        "do": "expectText",
+        "selector": "#welcome",
+        "text": "Orders for"
+       }
+      ]
+     },
+     "pluginSchema": null,
+     "pluginVersion": "0.1.0",
+     "postActionDelay": "0"
+    }
+   }
+  ],
+  "actionRowIndex": 0,
+  "rowID": 0
+ },
+ {
+  "actions": [
+   {
+    "actionName": "pluginAction",
+    "actionGroup": 2,
+    "actionLabel": null,
+    "rowIndex": 1,
+    "actionIndex": 0,
+    "childGroups": [],
+    "parentGroups": [
+     1
+    ],
+    "actionData": {
+     "plugin": "browserSteps",
+     "targetSystem": "none",
+     "outputVarName": "ordersPage",
+     "params": {
+      "session": "shop",
+      "screenshot": "always",
+      "steps": [
+       {
+        "do": "goto",
+        "url": "/orders"
+       },
+       {
+        "do": "extractAll",
+        "selector": "li.order",
+        "name": "orders"
+       },
+       {
+        "do": "evaluate",
+        "script": "document.querySelectorAll(\"li.order\").length",
+        "name": "orderCount"
+       }
+      ]
+     },
+     "pluginSchema": null,
+     "pluginVersion": "0.1.0",
+     "postActionDelay": "0"
+    }
+   }
+  ],
+  "actionRowIndex": 1,
+  "rowID": 1
+ }
+]

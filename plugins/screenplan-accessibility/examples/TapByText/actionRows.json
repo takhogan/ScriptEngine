@@ -1,0 +1,169 @@
+[
+ {
+  "actions": [
+   {
+    "actionName": "pluginAction",
+    "actionGroup": 1,
+    "actionLabel": null,
+    "rowIndex": 0,
+    "actionIndex": 0,
+    "childGroups": [
+     {
+      "srcGroup": 1,
+      "destGroup": 2,
+      "destRowIndex": 1,
+      "destActionIndex": 0,
+      "type": "firstMatch"
+     }
+    ],
+    "parentGroups": [],
+    "actionData": {
+     "plugin": "accessibilityLocate",
+     "targetSystem": "phone0",
+     "outputVarName": "element_match",
+     "params": {
+      "text": "{label}",
+      "timeoutSeconds": 5,
+      "elementVarName": "tapped"
+     },
+     "pluginSchema": null,
+     "pluginVersion": "0.1.0",
+     "postActionDelay": "0"
+    }
+   }
+  ],
+  "actionRowIndex": 0,
+  "rowID": 0
+ },
+ {
+  "actions": [
+   {
+    "actionName": "mouseInteractionAction",
+    "actionGroup": 2,
+    "actionLabel": null,
+    "rowIndex": 1,
+    "actionIndex": 0,
+    "childGroups": [
+     {
+      "srcGroup": 2,
+      "destGroup": 3,
+      "destRowIndex": 2,
+      "destActionIndex": 0,
+      "type": "firstMatch"
+     }
+    ],
+    "parentGroups": [
+     1
+    ],
+    "actionData": {
+     "sourceDetectTypeData": {
+      "icon": null,
+      "detectorName": "pixelDifference",
+      "includeContainedAreaInOutput": false,
+      "excludeMatchedAreaFromOutput": false,
+      "resuseScreenshotBetweenActions": true,
+      "useColor": false,
+      "useOriginalImageOnly": false,
+      "useImageRescaledToScreenOnly": false,
+      "threshold": 0.7,
+      "inputExpression": "element_match",
+      "outputVarName": "defaultOutputVarName",
+      "detectorMode": "active",
+      "positiveExamples": [],
+      "negativeExamples": [],
+      "srcImg": null,
+      "srcShape": null,
+      "srcScaleFactor": 1,
+      "sceneLocation": null,
+      "maskLocation": null,
+      "matchMode": "bestMatch",
+      "detectActionType": "fixedObject",
+      "skipDetection": false
+     },
+     "sourcePointList": [],
+     "targetSystem": "phone0",
+     "clickCount": 1,
+     "mouseButton": "left",
+     "postActionDelay": "1",
+     "scrollDistance": -100,
+     "mouseActionType": "click",
+     "betweenClickDelay": true,
+     "randomVariableTypeData": {
+      "distributionType": "normal",
+      "outputVarName": "",
+      "normalDistMin": 0.05,
+      "normalDistMax": 0.3,
+      "normalDistMean": 0.1,
+      "normalDistStdDev": 0.1,
+      "uniformDistMax": 0.3,
+      "uniformDistMin": 0.05
+     }
+    }
+   }
+  ],
+  "actionRowIndex": 1,
+  "rowID": 1
+ },
+ {
+  "actions": [
+   {
+    "actionName": "pluginAction",
+    "actionGroup": 3,
+    "actionLabel": null,
+    "rowIndex": 2,
+    "actionIndex": 0,
+    "childGroups": [
+     {
+      "srcGroup": 3,
+      "destGroup": 4,
+      "destRowIndex": 3,
+      "destActionIndex": 0,
+      "type": "firstMatch"
+     }
+    ],
+    "parentGroups": [
+     2
+    ],
+    "actionData": {
+     "plugin": "accessibilityLocate",
+     "targetSystem": "phone0",
+     "outputVarName": "next_screen",
+     "params": {
+      "textContains": "{expect}",
+      "timeoutSeconds": 10
+     },
+     "pluginSchema": null,
+     "pluginVersion": "0.1.0",
+     "postActionDelay": "0"
+    }
+   }
+  ],
+  "actionRowIndex": 2,
+  "rowID": 2
+ },
+ {
+  "actions": [
+   {
+    "actionName": "variableAssignment",
+    "actionGroup": 4,
+    "actionLabel": null,
+    "rowIndex": 3,
+    "actionIndex": 0,
+    "childGroups": [],
+    "parentGroups": [
+     3
+    ],
+    "actionData": {
+     "targetSystem": "none",
+     "outputVarName": "found",
+     "inputExpression": "True",
+     "inputParser": "eval",
+     "setIfNull": false,
+     "postActionDelay": "0"
+    }
+   }
+  ],
+  "actionRowIndex": 3,
+  "rowID": 3
+ }
+]

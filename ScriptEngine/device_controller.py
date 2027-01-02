@@ -97,6 +97,20 @@ def get_stall_dump_path():
     return os.path.join(LOGS_FOLDER, '{}-device-controller-stalls.txt'.format(formatted_today))
 
 
+# Requests whose arguments are typed text: the editor's live keyboard
+# (send_keys), which can be a password typed by hand. Their arguments are never
+# logged, at any level, nor written to a stall dump.
+TYPED_INPUT_ACTIONS = frozenset({'send_keys'})
+
+
+def loggable_inputs(inputs):
+    """A request's inputs as its log lines may show them: a send_keys
+    request's typed text is replaced by how many parts it had."""
+    if len(inputs) > 2 and inputs[2] in TYPED_INPUT_ACTIONS:
+        return list(inputs[:3]) + ['({} typed part(s), not logged)'.format(len(inputs) - 3)]
+    return inputs
+
+
 def dump_stalled_request(request_id, inputs, started_at):
     """
     Write every thread's stack for a request that has not returned yet.
@@ -111,7 +125,7 @@ def dump_stalled_request(request_id, inputs, started_at):
         with stall_dump_lock:
             with open(dump_path, 'a', encoding='utf-8') as dump_file:
                 dump_file.write('\n===== {} request {} ({}) still running after {:.1f}s =====\n'.format(
-                    datetime.datetime.now(), request_id, ' '.join(map(str, inputs[1:])), elapsed
+                    datetime.datetime.now(), request_id, ' '.join(map(str, loggable_inputs(inputs)[1:])), elapsed
                 ))
                 # faulthandler writes straight to the file descriptor, so the
                 # buffered header has to be flushed first to keep the order.
@@ -341,8 +355,12 @@ class DeviceController:
         # so two phones are two managers and every slot bound to one device
         # shares its manager.
         self.devices: Dict[str, DeviceManager] = {}
-        # Reentrant: setting one device up may resolve another through here.
+        # Guards self.devices and self._device_init_locks, and is held only
+        # while touching them: never while a manager is built (initialize_device).
         self._initialize_device_lock = threading.RLock()
+        # One lock per device key, held while that device's manager is built.
+        # Reentrant: setting one device up may resolve another through here.
+        self._device_init_locks: Dict[str, threading.RLock] = {}
         # Keyed like self.devices.
         self.screenshot_failures: Dict[str, ScreenshotFailureTracker] = {}
 
@@ -619,8 +637,20 @@ class DeviceController:
 
     def initialize_device(self, target, device_params=None):
         # The device controller process calls this from both of a device's
-        # lanes at once; without the lock both could build a manager for it.
+        # lanes at once; without a lock both could build a manager for it.
+        # The lock is the device's own: building a manager can take a minute
+        # (an ADB device that does not answer has its ports scanned, up to
+        # PORT_SCAN_DEADLINE), and with one lock for every device the other
+        # devices' captures waited behind it and timed out after 30 s.
+        resolved = self._resolve_call(target, device_params)
         with self._initialize_device_lock:
+            manager = self.devices.get(resolved.key)
+            if manager is not None:
+                return manager
+            # Controllers built with __new__ (tests) have no lock map yet.
+            init_locks = self.__dict__.setdefault('_device_init_locks', {})
+            init_lock = init_locks.setdefault(resolved.key, threading.RLock())
+        with init_lock:
             return self._initialize_device_unlocked(target, device_params)
 
     def _initialize_device_unlocked(self, target, device_params=None):
@@ -659,7 +689,8 @@ class DeviceController:
             manager = PiKVMDeviceManager(params['ip'], params['username'], password, resolved.input_source)
         else:
             raise Exception('DEVICE CONTROLLER: no device manager for type {}'.format(device_type))
-        self.devices[resolved.key] = manager
+        with self._initialize_device_lock:
+            self.devices[resolved.key] = manager
         return manager
 
     def drop_device(self, target, device_params=None):
@@ -921,14 +952,14 @@ async def process_input(device_controller: DeviceController, inputs: list):
         except HostInputDeniedError as e:
             # No "data": the controller answers a request without it as failed,
             # where "device controller error" would read as done.
-            script_logger.log('DEVICE CONTROLLER: input refused', inputs, e, level='error')
+            script_logger.log('DEVICE CONTROLLER: input refused', loggable_inputs(inputs), e, level='error')
             output = {
                 "data": None,
                 "error": str(e),
                 "code": e.code
             }
         except Exception as e:
-            script_logger.log('DEVICE CONTROLLER: error in parse_inputs', inputs, e, level='error')
+            script_logger.log('DEVICE CONTROLLER: error in parse_inputs', loggable_inputs(inputs), e, level='error')
             output = {
                 "data" : "device controller error"
             }
@@ -964,11 +995,12 @@ async def read_input(device_controller: DeviceController):
             break
         inputs = input_line.strip().split('###')
         if len(inputs) <= 2:
-            script_logger.log('DEVICE CONTROLLER PROCESS: received partial inputs ', inputs, level='debug')
+            # Not the parts: a partial line can be the start of typed text.
+            script_logger.log('DEVICE CONTROLLER PROCESS: received partial inputs ({} part(s))'.format(len(inputs)), level='debug')
             continue
         inputs = inputs[0:2] + inputs[2].split(' ')
         input_line = ''
-        script_logger.log('DEVICE CONTROLLER PROCESS: received inputs ', inputs, level='debug')
+        script_logger.log('DEVICE CONTROLLER PROCESS: received inputs ', loggable_inputs(inputs), level='debug')
         if len(inputs) > 2:
             # Process input asynchronously (will queue per device automatically)
             asyncio.create_task(process_input(device_controller, inputs))

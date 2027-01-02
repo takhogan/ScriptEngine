@@ -71,6 +71,7 @@ def run(path: PathLike,
         data_root: Optional[PathLike] = None,
         workspace: str = 'Default',
         approved_secrets: Optional[Iterable[str]] = None,
+        allow_plugins: Optional[Iterable[str]] = None,
         log_level: str = 'info',
         started_by: str = 'library',
         env: Optional[Mapping[str, str]] = None,
@@ -81,7 +82,9 @@ def run(path: PathLike,
     ``devices`` binds slots: ``{"phone0": "adb:SERIAL"}`` (a URI, or a Device
     from screenplan.devices.connect), or ``["phone0=adb:SERIAL"]``; a ``sim:``
     device answers every slot. ``inputs`` is ``{name: value}`` (literals, never
-    evaluated) or the path of such a JSON file.
+    evaluated) or the path of such a JSON file. ``allow_plugins`` names the
+    plugin actions the run may use (``["httpRequest"]``, ``["*"]`` for all);
+    given, it replaces $SCREENPLAN_ALLOWED_PLUGINS for the run.
 
     The run is ``screenplan run`` in a child Python (``python``, default this
     one): the engine keeps process-wide state (its data root, its logger, a
@@ -109,6 +112,8 @@ def run(path: PathLike,
         argv += ['--data-root', os.path.abspath(os.fspath(data_root))]
     if approved_secrets is not None:
         argv += ['--approved-secrets'] + [str(name) for name in approved_secrets]
+    for name in ([allow_plugins] if isinstance(allow_plugins, str) else allow_plugins or []):
+        argv += ['--allow-plugin', str(name)]
 
     temporary = None
     try:

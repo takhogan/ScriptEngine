@@ -17,7 +17,7 @@ ScriptEngine is a powerful automation framework and backend engine for ScreenPla
 ### 🤖 Advanced Computer Vision
 - **Object Detection**: Template matching and feature-based object detection
 - **Image Processing**: OpenCV-powered image analysis and manipulation
-- **OCR Support**: Text extraction using Tesseract and EasyOCR
+- **OCR Support**: Text extraction using Tesseract and PaddleOCR
 
 ### 🔧 Rich Action Library
 - **Mouse Actions**: Click, drag, scroll, and smooth movement
@@ -36,7 +36,8 @@ ScriptEngine is a powerful automation framework and backend engine for ScreenPla
 
 ## Installation
 
-Python 3.10 or later. The `screenplan` package is the engine, installable on
+Python 3.10 or later; PaddleOCR (the `[ocr]` extra) and the controller's build need
+3.10 to 3.13, because paddlepaddle 3.3 has no wheel for 3.14. The `screenplan` package is the engine, installable on
 Linux, macOS and Windows; the base install runs headless (no display) on
 simulated, still-image, ADB and PiKVM devices:
 
@@ -45,7 +46,7 @@ pip install screenplan                 # the engine and the `screenplan` command
 pip install 'screenplan[desktop]'      # input and screenshots on this machine's own screen (pyautogui, mss)
 pip install 'screenplan[pikvm]'        # PiKVM devices (pikvm-lib, GPL-3.0: see "License")
 pip install 'screenplan[ios]'          # iOS devices (pymobiledevice3, GPL-3.0-or-later: see "License")
-pip install 'screenplan[ocr]'          # imageToTextAction with EasyOCR (torch)
+pip install 'screenplan[ocr]'          # imageToTextAction with PaddleOCR (paddlepaddle, paddleocr; Python 3.10-3.13)
 pip install 'screenplan[tesseract]'    # imageToTextAction with Tesseract (tesserocr; needs Tesseract itself, below)
 pip install 'screenplan[controller]'   # --screen-plan-server-attached: run under the ScreenPlan controller
 ```
@@ -54,6 +55,21 @@ The package is not on PyPI yet: build it from this repository with
 `python -m build` and install the wheel, or install the checkout itself with
 `pip install -e '.[desktop,pikvm]'`. ADB devices need `adb` on the PATH
 (https://developer.android.com/tools/releases/platform-tools).
+
+### PaddleOCR models
+
+imageToTextAction's `paddleOCR` engine (the default; `easyOCR` actions run it too)
+reads its models from `paddle_models/`, one detector and one recognizer per
+`modelSize` (`small`, `medium`, `high`; see `PADDLE_MODELS` in
+`ScriptEngine/helpers/image_to_text_action_helper.py`). `setup/setup.py` fetches
+them; to fetch them into an existing venv:
+
+```bash
+venv/bin/python setup/setup_paddle_models.py
+```
+
+`SCREENPLAN_PADDLE_MODEL_DIR` points the engine at another folder of the same
+layout. Without either, Paddle downloads a model into `~/.paddlex` on its first use.
 
 ### Tesseract (only for imageToTextAction with the Tesseract parser)
 
@@ -153,6 +169,7 @@ screenplan secrets list --all --json      # every screenplan namespace on this m
 screenplan secrets delete api-key
 screenplan secrets export --to-controller # copy this venv's secrets into a controller's
 screenplan secrets namespace              # which namespace, and why
+screenplan secrets get api-key            # print one value (for programs), looked up as a run does
 ```
 
 Each secret is one keychain item: service the namespace, account the secret's
@@ -178,6 +195,32 @@ runs their secrets as `SCREENPLAN_SECRET_<NAME>` or files in
 a process (CI). On macOS, a secret copied between namespaces by
 `export --to-controller` is read once by the copying program, which macOS may
 ask to allow.
+
+#### Under a controller
+
+A run the controller starts reads this host's secrets first, in the namespace
+the controller passes (`SCREENPLAN_SECRETS_NAMESPACE`: `screenplan`, or
+`screenplan:<installation id>` for an extra environment), then
+`SCREENPLAN_SECRET_<NAME>` and `SCREENPLAN_SECRETS_DIR`, and only then the
+account's through the controller: a local secret wins over an account secret
+of the same name. The run's log names the side (`from host`, `from account`),
+never the value.
+
+The controller stores, lists and deletes its secrets through the bundle's
+`script_manager secrets ...`, the program that reads them in a run, so on
+macOS one program creates and reads every item and the keychain never asks.
+
+Device passwords (a PiKVM's) are kept beside them in `{namespace}:devices`
+(`screenplan:devices`), out of a script's reach. Controllers before E2 kept
+them as keyring items of the service `ScriptEngine`;
+`script_manager secrets migrate` copies them (each read back before it
+counts), and until then a run reads the old item. The old items are kept, so a
+controller from before E2 still finds them after a rollback: a password set or
+deleted afterwards is set or deleted in the old item too, while it exists.
+`migrate --delete-old` deletes them after the read-back; it is for a later
+release and nothing calls it yet. In the macOS bundle the old items are read,
+updated and deleted through `device_secrets_manager`, the program that created
+them, so none of this asks anything.
 
 #### `run-result.json` and exit codes
 
@@ -355,6 +398,29 @@ request and stops the run: the action's node and the root
 and the engine exits with code 3, writing no `errors.txt` and nothing to
 stderr. Device passwords (a PiKVM's login) are not user secrets and are not
 gated.
+
+### Plugin actions
+
+A plugin action is a step that a separate package supplies, such as an HTTP
+request. The base install stays the same size, because each plugin is its own
+package. A script calls every plugin through one action type, `pluginAction`.
+A plugin is code, so none runs unless the run allows it:
+
+```bash
+pip install screenplan-http                       # a plugin
+screenplan plugins list                           # what this Python has
+screenplan run ./MyScript --allow-plugin httpRequest
+```
+
+The controller allows plugins with `allowedPlugins` in its server_config.json.
+The default is none. A script that needs a plugin that is missing or not
+allowed fails to load, naming the plugin: the error code is
+`PLUGIN_UNAVAILABLE` and the exit code is 2. [docs/plugins.md](docs/plugins.md)
+covers writing a plugin, the schema keywords the editor reads, where plugins
+are found (including the controller's bundled engine), and secrets.
+
+A script in a newer format (`interfaceVersion.txt`) than the engine runs also
+fails to load, before any action: `VERSION_TOO_NEW`, exit code 2.
 
 ### Script Structure
 
@@ -552,6 +618,20 @@ key is sent, with the character and its position in the action's log.
    ```bash
    ./runBuild.sh # ./runBuild.cmd on windows
    ```
+
+### Run the tests
+
+In a development venv, never the one a release is built from:
+
+```bash
+venv/bin/python -m pip install -r setup/test_requirements.txt
+venv/bin/python -m pytest
+```
+
+On Windows it is `venv\Scripts\python`. Tests whose optional package is not
+installed are skipped. Don't install `.[test]` over a venv made from
+`setup/venv_requirements.txt`: it adds a second OpenCV
+(`opencv-python-headless`) beside the pinned one.
 
 ### Project Structure
 

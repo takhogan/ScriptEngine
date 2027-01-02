@@ -1,0 +1,41 @@
+# SPDX-FileCopyrightText: Tak Hogan
+# SPDX-License-Identifier: Apache-2.0
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "screenplan-accessibility"
+version = "0.1.0"
+description = "A ScreenPlan plugin action: find an element in the accessibility tree (uiautomator2 on Android, UI Automation on Windows) and answer it as a detectObject match."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "Apache-2.0"
+authors = [{ name = "ScriptEngine Contributors" }]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Topic :: Software Development :: Testing",
+]
+# Reading a tree saved to a file needs nothing more; each platform's reader is an extra.
+dependencies = ["screenplan>=0.1"]
+
+[project.optional-dependencies]
+# Android phones over adb: uiautomator2 (MIT) and its adbutils (MIT), requests (Apache-2.0), lxml (BSD-3-Clause).
+android = ["uiautomator2>=3.0"]
+# This Windows machine's screen: pywinauto (BSD-3-Clause) with comtypes (MIT) and pywin32 (PSF).
+windows = ["pywinauto>=0.6.8; platform_system == 'Windows'"]
+all = ["uiautomator2>=3.0", "pywinauto>=0.6.8; platform_system == 'Windows'"]
+
+[project.entry-points."screenplan.actions"]
+accessibilityLocate = "screenplan_accessibility:AccessibilityLocate"
+
+[project.urls]
+Source = "https://github.com/takhogan/ScriptEngine"
+
+[tool.setuptools.packages.find]
+include = ["screenplan_accessibility", "screenplan_accessibility.*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -51,6 +51,13 @@ CREDENTIALS_DIRECTORY_ENV = 'CREDENTIALS_DIRECTORY'
 KEYCHAIN_ENV = 'SCREENPLAN_KEYCHAIN'
 SECRET_ENV_PREFIX = 'SCREENPLAN_SECRET_'
 APPLICATION_ATTRIBUTE = 'screenplan'
+# Where the controller kept device passwords (a PiKVM's) before E2: keyring,
+# service "ScriptEngine", through the bundle's device_secrets_manager.
+LEGACY_SERVICE = 'ScriptEngine'
+# Device passwords now: a namespace of their own beside the controller's
+# (screenplan:devices, screenplan:<installation id>:devices), so a script's
+# getSecret never reads one and `secrets list` keeps them apart.
+DEVICES_SUFFIX = ':devices'
 
 _PROFILE_PATTERN = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$')
 
@@ -148,7 +155,7 @@ class NoKeychain:
     def _refuse(self, *args, **kwargs):
         raise KeychainUnavailable(self.reason)
 
-    get = set = delete = entries = _refuse
+    get = set = delete = entries = legacy_names = legacy_get = legacy_delete = legacy_set = _refuse
 
 
 class MemoryKeychain:
@@ -174,6 +181,22 @@ class MemoryKeychain:
                        for (ns, n), item in self.items.items()
                        if (ns == namespace if namespace else ns.startswith(NAMESPACE_PREFIX))),
                       key=lambda e: (e.namespace, e.name))
+
+    # Phase 0's items: kept under the service LEGACY_SERVICE.
+    def legacy_names(self):
+        return sorted(n for (ns, n) in self.items if ns == LEGACY_SERVICE)
+
+    def legacy_get(self, name):
+        return self.get(LEGACY_SERVICE, name)
+
+    def legacy_delete(self, name):
+        return self.delete(LEGACY_SERVICE, name)
+
+    def legacy_set(self, name, value):
+        if (LEGACY_SERVICE, name) not in self.items:
+            return False
+        self.set(LEGACY_SERVICE, name, value, self.items[(LEGACY_SERVICE, name)]['comment'])
+        return True
 
 
 class SecretServiceKeychain:
@@ -256,6 +279,41 @@ class SecretServiceKeychain:
                 modified = None
             out.append(SecretEntry(service, attributes['username'], modified, attributes.get('comment')))
         return sorted(out, key=lambda e: (e.namespace, e.name))
+
+    # Phase 0's items: keyring's SecretService layout, the attributes
+    # service="ScriptEngine" and username (and application="Python keyring
+    # library", left out of the search so any keyring version matches).
+    def _legacy_items(self, name=None):
+        attributes = {'service': LEGACY_SERVICE}
+        if name is not None:
+            attributes['username'] = name
+        return list(self._collection().search_items(attributes))
+
+    def legacy_names(self):
+        return sorted({item.get_attributes().get('username') for item in self._legacy_items()} - {None})
+
+    def legacy_get(self, name):
+        for item in self._legacy_items(name):
+            if item.is_locked():
+                return None
+            return item.get_secret().decode('utf-8')
+        return None
+
+    def legacy_delete(self, name):
+        self._collection(unlock=True)
+        found = False
+        for item in self._legacy_items(name):
+            item.delete()
+            found = True
+        return found
+
+    def legacy_set(self, name, value):
+        self._collection(unlock=True)
+        found = False
+        for item in self._legacy_items(name):
+            item.set_secret(value.encode('utf-8'))
+            found = True
+        return found
 
 
 class MacKeychain:
@@ -430,14 +488,16 @@ class MacKeychain:
         finally:
             self._release(query, *made)
 
-    def entries(self, namespace=None):
+    def _copy_attributes(self, service=None):
+        """Every generic password's attributes (service None: of every
+        service), as plain dicts: service, account, comment, modified.
+        Attributes only (no kSecReturnData): reading them asks nothing and
+        reads no value."""
         self._load()
-        # Attributes only (no kSecReturnData): reading them asks nothing and
-        # reads no value.
-        query, made = self._query(namespace, None, [(self.k['kSecReturnAttributes'], self.k['kCFBooleanTrue']),
-                                                    (self.k['kSecMatchLimit'], self.k['kSecMatchLimitAll'])])
+        query, made = self._query(service, None, [(self.k['kSecReturnAttributes'], self.k['kCFBooleanTrue']),
+                                                  (self.k['kSecMatchLimit'], self.k['kSecMatchLimitAll'])])
         result = self._ctypes.c_void_p()
-        out = []
+        rows = []
         try:
             status = self._security.SecItemCopyMatching(query, self._ctypes.byref(result))
             if status == self.ERR_ITEM_NOT_FOUND:
@@ -446,19 +506,53 @@ class MacKeychain:
             for index in range(self._cf.CFArrayGetCount(result.value)):
                 item = self._cf.CFArrayGetValueAtIndex(result.value, index)
                 get = lambda key: self._cf.CFDictionaryGetValue(item, self.k[key])  # noqa: E731
-                service = self._read_string(get('kSecAttrService')) or ''
-                account = self._read_string(get('kSecAttrAccount'))
-                if not service.startswith(NAMESPACE_PREFIX) or account is None:
-                    continue
                 date = get('kSecAttrModificationDate')
                 modified = None
                 if date and self._cf.CFGetTypeID(date) == self._cf.CFDateGetTypeID():
                     modified = datetime.datetime.fromtimestamp(
                         self._cf.CFDateGetAbsoluteTime(date) + self.CF_EPOCH, datetime.timezone.utc)
-                out.append(SecretEntry(service, account, modified, self._read_string(get('kSecAttrComment'))))
+                rows.append({'service': self._read_string(get('kSecAttrService')),
+                             'account': self._read_string(get('kSecAttrAccount')),
+                             'comment': self._read_string(get('kSecAttrComment')), 'modified': modified})
         finally:
             self._release(query, result.value, *made)
+        return rows
+
+    @staticmethod
+    def entries_from_attributes(rows, namespace=None):
+        """SecretEntry per row of a screenplan namespace (namespace None: every one)."""
+        out = []
+        for row in rows:
+            service = row.get('service') or ''
+            account = row.get('account')
+            if account is None or not service.startswith(NAMESPACE_PREFIX):
+                continue
+            if namespace is not None and service != namespace:
+                continue
+            out.append(SecretEntry(service, account, row.get('modified'), row.get('comment')))
         return sorted(out, key=lambda e: (e.namespace, e.name))
+
+    def entries(self, namespace=None):
+        return self.entries_from_attributes(self._copy_attributes(namespace), namespace)
+
+    # The items of Phase 0's device_secrets_manager (keyring, service
+    # "ScriptEngine"): keyring's macOS layout is this one, service and account.
+    def legacy_names(self):
+        return sorted({row['account'] for row in self._copy_attributes(LEGACY_SERVICE)
+                       if row.get('service') == LEGACY_SERVICE and row.get('account') is not None})
+
+    def legacy_get(self, name):
+        return self.get(LEGACY_SERVICE, name)
+
+    def legacy_delete(self, name):
+        return self.delete(LEGACY_SERVICE, name)
+
+    def legacy_set(self, name, value):
+        # Only an item that is there; known from its attributes, which asks nothing.
+        if name not in self.legacy_names():
+            return False
+        self.set(LEGACY_SERVICE, name, value)
+        return True
 
 
 class WindowsCredentials:
@@ -467,6 +561,8 @@ class WindowsCredentials:
 
     CRED_TYPE_GENERIC = 1
     CRED_PERSIST_LOCAL_MACHINE = 2
+    # keyring's WinVaultKeyring writes CRED_PERSIST_ENTERPRISE.
+    CRED_PERSIST_ENTERPRISE = 3
     ERROR_NOT_FOUND = 1168
     ERROR_NO_SUCH_LOGON_SESSION = 1312
     MAX_BLOB = 5 * 512
@@ -518,19 +614,36 @@ class WindowsCredentials:
                                       'a service account or a network logon has none'.format(doing))
         raise KeychainError('the Credential Manager refused {} (error {})'.format(doing, error))
 
-    def get(self, namespace, name):
+    def _read_blob(self, target):
+        """(UserName, bytes) of the generic credential `target`, or None."""
         self._load()
         credential = self._pcred()
-        if not self._advapi.CredReadW(self.target(namespace, name), self.CRED_TYPE_GENERIC, 0,
-                                      self._ctypes.byref(credential)):
+        if not self._advapi.CredReadW(target, self.CRED_TYPE_GENERIC, 0, self._ctypes.byref(credential)):
             if self._ctypes.get_last_error() == self.ERROR_NOT_FOUND:
                 return None
-            self._fail('reading {}'.format(name))
+            self._fail('reading {}'.format(target))
         try:
             c = credential.contents
-            return self._ctypes.string_at(c.CredentialBlob, c.CredentialBlobSize).decode('utf-8')
+            return c.UserName, self._ctypes.string_at(c.CredentialBlob, c.CredentialBlobSize)
         finally:
             self._advapi.CredFree(credential)
+
+    def _read(self, target):
+        """(UserName, value) of an item of ours, or None: its blob is UTF-8."""
+        found = self._read_blob(target)
+        return None if found is None else (found[0], found[1].decode('utf-8'))
+
+    def _delete_target(self, target):
+        self._load()
+        if not self._advapi.CredDeleteW(target, self.CRED_TYPE_GENERIC, 0):
+            if self._ctypes.get_last_error() == self.ERROR_NOT_FOUND:
+                return False
+            self._fail('deleting {}'.format(target))
+        return True
+
+    def get(self, namespace, name):
+        found = self._read(self.target(namespace, name))
+        return None if found is None else found[1]
 
     def set(self, namespace, name, value, comment=None):
         self._load()
@@ -538,55 +651,143 @@ class WindowsCredentials:
         if len(raw) > self.MAX_BLOB:
             raise KeychainError('the Credential Manager holds at most {} bytes a secret; {} is {}'.format(
                 self.MAX_BLOB, name, len(raw)))
+        self._write(self.target(namespace, name), name, raw, comment, self.CRED_PERSIST_LOCAL_MACHINE)
+
+    def _write(self, target, username, raw, comment, persist):
+        self._load()
         ctypes = self._ctypes
         blob = (ctypes.c_ubyte * max(len(raw), 1)).from_buffer_copy(raw or b'\0')
         credential = self._CREDENTIAL()
         credential.Type = self.CRED_TYPE_GENERIC
-        credential.TargetName = self.target(namespace, name)
+        credential.TargetName = target
         credential.Comment = comment
         credential.CredentialBlobSize = len(raw)
         credential.CredentialBlob = ctypes.cast(blob, ctypes.POINTER(ctypes.c_ubyte))
-        credential.Persist = self.CRED_PERSIST_LOCAL_MACHINE
-        credential.UserName = name
+        credential.Persist = persist
+        credential.UserName = username
         if not self._advapi.CredWriteW(ctypes.byref(credential), 0):
-            self._fail('storing {}'.format(name))
+            self._fail('storing {}'.format(username))
 
     def delete(self, namespace, name):
-        self._load()
-        if not self._advapi.CredDeleteW(self.target(namespace, name), self.CRED_TYPE_GENERIC, 0):
-            if self._ctypes.get_last_error() == self.ERROR_NOT_FOUND:
-                return False
-            self._fail('deleting {}'.format(name))
-        return True
+        return self._delete_target(self.target(namespace, name))
 
-    def entries(self, namespace=None):
+    def _enumerate(self, pattern):
+        """Every generic credential matching pattern (None: all of them), as
+        plain dicts: target, username, comment, modified. Never the blob."""
         self._load()
         ctypes = self._ctypes
         from ctypes import wintypes
         count = wintypes.DWORD()
         credentials = ctypes.POINTER(self._pcred)()
-        pattern = (namespace + '/*') if namespace else (NAMESPACE_PREFIX + '*')
         if not self._advapi.CredEnumerateW(pattern, 0, ctypes.byref(count), ctypes.byref(credentials)):
             if ctypes.get_last_error() == self.ERROR_NOT_FOUND:
                 return []
             self._fail('listing secrets')
-        out = []
+        rows = []
         try:
             for index in range(count.value):
                 c = credentials[index].contents
                 if c.Type != self.CRED_TYPE_GENERIC or not c.TargetName:
                     continue
-                service, slash, rest = c.TargetName.partition('/')
-                if not slash or not service.startswith(NAMESPACE_PREFIX):
-                    continue
                 ticks = (c.LastWritten.dwHighDateTime << 32) | c.LastWritten.dwLowDateTime
                 # FILETIME: 100 ns ticks since 1601-01-01.
                 modified = datetime.datetime(1601, 1, 1, tzinfo=datetime.timezone.utc) + \
                     datetime.timedelta(microseconds=ticks // 10)
-                out.append(SecretEntry(service, c.UserName or rest, modified, c.Comment))
+                rows.append({'target': c.TargetName, 'username': c.UserName, 'comment': c.Comment,
+                             'modified': modified})
         finally:
             self._advapi.CredFree(credentials)
+        return rows
+
+    @staticmethod
+    def entries_from_credentials(rows, namespace=None):
+        """SecretEntry per credential named {namespace}/{name} of a screenplan namespace."""
+        out = []
+        for row in rows:
+            service, slash, rest = (row.get('target') or '').partition('/')
+            if not slash or not rest or not service.startswith(NAMESPACE_PREFIX):
+                continue
+            if namespace is not None and service != namespace:
+                continue
+            out.append(SecretEntry(service, row.get('username') or rest, row.get('modified'), row.get('comment')))
         return sorted(out, key=lambda e: (e.namespace, e.name))
+
+    def entries(self, namespace=None):
+        # CredEnumerate's filter is a prefix with a trailing "*". It matches
+        # without regard to case, so the parse above checks it again.
+        pattern = (namespace + '/*') if namespace else (NAMESPACE_PREFIX + '*')
+        return self.entries_from_credentials(self._enumerate(pattern), namespace)
+
+    # Phase 0's device_secrets_manager (keyring's WinVaultKeyring, service
+    # "ScriptEngine"): the first password is the credential "ScriptEngine"
+    # with the name as its UserName, every later one "{name}@ScriptEngine".
+    LEGACY_SUFFIX = '@' + LEGACY_SERVICE
+
+    # keyring writes these blobs as UTF-16 (little endian, no BOM), unlike our
+    # own items, and reads them as UTF-16, then as UTF-8.
+    @staticmethod
+    def _decode_legacy(raw):
+        try:
+            return raw.decode('utf-16')
+        except UnicodeDecodeError:
+            return raw.decode('utf-8')
+
+    @classmethod
+    def legacy_names_from_credentials(cls, rows):
+        names = set()
+        for row in rows:
+            target = row.get('target') or ''
+            if target == LEGACY_SERVICE and row.get('username'):
+                names.add(row['username'])
+            elif target.endswith(cls.LEGACY_SUFFIX) and len(target) > len(cls.LEGACY_SUFFIX):
+                names.add(target[:-len(cls.LEGACY_SUFFIX)])
+        return sorted(names)
+
+    def legacy_names(self):
+        # The filter matches a prefix only, and "{name}@ScriptEngine" has none
+        # in common: every generic credential's target and UserName are read
+        # (never a blob) and the parse keeps keyring's two shapes.
+        return self.legacy_names_from_credentials(self._enumerate(None))
+
+    def _legacy_targets(self, name):
+        return [LEGACY_SERVICE, name + self.LEGACY_SUFFIX]
+
+    def _legacy_blob(self, name):
+        for target in self._legacy_targets(name):
+            found = self._read_blob(target)
+            if found is not None and found[0] == name:
+                return found[1]
+        return None
+
+    def legacy_get(self, name):
+        raw = self._legacy_blob(name)
+        return None if raw is None else self._decode_legacy(raw)
+
+    def is_undecoded_legacy_copy(self, namespace, name):
+        """Whether {namespace}/{name} holds the old item's UTF-16 as it was: what
+        the first builds with migrate_legacy stored, reading the old item as
+        UTF-8. The NULs tell: a password has none, and a copy equal to the old
+        item without them was saved as UTF-8 to both, and is right."""
+        copy, raw = self._read_blob(self.target(namespace, name)), self._legacy_blob(name)
+        return (copy is not None and copy[1] == raw and b'\0' in raw
+                and '\0' not in self._decode_legacy(raw))
+
+    def legacy_delete(self, name):
+        deleted = False
+        for target in self._legacy_targets(name):
+            found = self._read_blob(target)
+            if found is not None and found[0] == name:
+                deleted = self._delete_target(target) or deleted
+        return deleted
+
+    def legacy_set(self, name, value):
+        raw = value.encode('utf-16-le')
+        for target in self._legacy_targets(name):
+            found = self._read_blob(target)
+            if found is not None and found[0] == name:
+                self._write(target, name, raw, 'Stored using python-keyring', self.CRED_PERSIST_ENTERPRISE)
+                return True
+        return False
 
 
 def keychain_backend(environ: Optional[Mapping[str, str]] = None, platform: Optional[str] = None):
@@ -702,3 +903,144 @@ class SecretsStore:
                 self.backend.set(target_namespace, entry.name, value, comment)
             copied.append(entry.name)
         return {'copied': copied, 'skipped': skipped}
+
+
+# ---------------------------------------------------------------------------
+# device passwords and the move from Phase 0's keyring items
+
+def devices_namespace(namespace):
+    """Where the installation with secrets namespace `namespace` keeps device passwords."""
+    check_namespace(namespace)
+    return namespace if namespace.endswith(DEVICES_SUFFIX) else namespace + DEVICES_SUFFIX
+
+
+# The main controller's device namespace: the only one that owns Phase 0's
+# items, which every controller on this account shared. An extra environment
+# copies them and leaves them where they are.
+MAIN_DEVICES_NAMESPACE = CONTROLLER_NAMESPACE + DEVICES_SUFFIX
+
+
+class SiblingLegacyReader:
+    """Phase 0's items read and deleted by the program that created them.
+
+    macOS records which program created a keychain item and asks before any
+    other reads it. Phase 0's items were created by the controller bundle's
+    device_secrets_manager, and from now on every item of the controller's
+    namespaces is created and read by its script_manager. So script_manager
+    asks its sibling for each old value (no prompt: the sibling made the
+    item) and writes the new item as its own; while the old items are kept,
+    the sibling also updates or deletes one when its device's password
+    changes. The value passes through a pipe between the two, never a file
+    or the controller."""
+
+    def __init__(self, executable, run=None):
+        self.executable = executable
+        self._run = run
+
+    def _call(self, *argv, input=None):
+        import json
+        import subprocess
+        run = self._run or subprocess.run
+        completed = run([self.executable] + list(argv), capture_output=True, text=True, timeout=60, input=input)
+        if completed.returncode != 0:
+            raise KeychainError('{} {} exited with {}'.format(os.path.basename(self.executable), argv[0],
+                                                              completed.returncode))
+        try:
+            return json.loads(completed.stdout.strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            raise KeychainError('{} {} answered no JSON'.format(os.path.basename(self.executable), argv[0]))
+
+    def legacy_get(self, name):
+        answer = self._call('legacy-get', name)
+        return answer.get('value') if answer.get('success') else None
+
+    def legacy_delete(self, name):
+        return bool(self._call('legacy-delete', name).get('success'))
+
+    def legacy_set(self, name, value):
+        # The value on stdin, never the command line.
+        return bool(self._call('legacy-set', name, input=value).get('success'))
+
+
+def legacy_reader(backend, frozen=None, platform=None, executable=None):
+    """Who reads and deletes Phase 0's items: on macOS in a frozen bundle, the
+    sibling device_secrets_manager that created them; otherwise this process
+    (Windows and the Secret Service record no creating program, and a source
+    or pip installation is one Python throughout)."""
+    frozen = getattr(sys, 'frozen', False) if frozen is None else frozen
+    platform = sys.platform if platform is None else platform
+    executable = sys.executable if executable is None else executable
+    if frozen and platform == 'darwin':
+        sibling = os.path.join(os.path.dirname(os.path.abspath(executable)), 'device_secrets_manager')
+        if os.path.isfile(sibling) and os.path.realpath(sibling) != os.path.realpath(executable):
+            return SiblingLegacyReader(sibling)
+    return backend
+
+
+def migrate_legacy(backend, target_namespace, reader=None, delete_old=False, names=None):
+    """Copy Phase 0's device passwords (keyring, service "ScriptEngine") into
+    target_namespace, one item each, under the same names.
+
+    Each value is written, then read back; a read-back that differs is
+    reported, and the old item stays. An item already in the target wins: a
+    device saved again since. The one exception, on Windows, is a copy that
+    WindowsCredentials.is_undecoded_legacy_copy knows is broken: it is copied
+    again. The old items are kept, so a controller from before E2 still finds
+    them after a rollback; while they are there, mirror_legacy keeps them
+    current. delete_old (``secrets migrate --delete-old``) is the later step
+    that deletes them, after a read-back equal to the old value, and only for
+    the main controller's namespace: it is for a release after E2's, once a
+    rollback past E2 is no longer supported (docs/local-secrets.md in the controller). names: only these
+    (the tests' own items). Answers names only, never a value:
+    {'namespace', 'moved', 'kept', 'failed': [{'name', 'reason'}], 'deletedOld'}."""
+    check_namespace(target_namespace)
+    reader = backend if reader is None else reader
+    delete_old = bool(delete_old) and target_namespace == MAIN_DEVICES_NAMESPACE
+    outcome = {'namespace': target_namespace, 'moved': [], 'kept': [], 'failed': [], 'deletedOld': []}
+    # Names come from attributes alone, which asks nothing on macOS.
+    for name in backend.legacy_names():
+        if names is not None and name not in names:
+            continue
+        try:
+            value = reader.legacy_get(name)
+        except Exception as e:
+            outcome['failed'].append({'name': name, 'reason': 'reading the old item: {}'.format(type(e).__name__)})
+            continue
+        if value is None:
+            outcome['failed'].append({'name': name, 'reason': 'the old item could not be read (locked, or access '
+                                                             'was denied); it is kept'})
+            continue
+        try:
+            current = backend.get(target_namespace, name)
+            broken = getattr(backend, 'is_undecoded_legacy_copy', None)
+            if current is None or (broken is not None and broken(target_namespace, name)):
+                backend.set(target_namespace, name, value, 'moved from ' + LEGACY_SERVICE)
+                if backend.get(target_namespace, name) != value:
+                    outcome['failed'].append({'name': name, 'reason': 'the new item did not read back the same; '
+                                                                     'the old one is kept'})
+                    continue
+                outcome['moved'].append(name)
+            else:
+                outcome['kept'].append(name)
+            if delete_old and reader.legacy_delete(name):
+                outcome['deletedOld'].append(name)
+        except (KeychainUnavailable, KeychainError) as e:
+            outcome['failed'].append({'name': name, 'reason': str(e)})
+    return outcome
+
+
+def mirror_legacy(backend, name, value=None, delete=False, reader=None):
+    """While Phase 0's items are kept, keep one current: a device password
+    stored again updates the old item of that name, and a deleted one deletes
+    it. Only an old item that is there: a device added after E2 gets none.
+    Answers whether an old item was changed. Never raises: the new item is
+    the one that counts."""
+    reader = backend if reader is None else reader
+    try:
+        if name not in backend.legacy_names():
+            return False
+        if delete:
+            return bool(reader.legacy_delete(name))
+        return bool(reader.legacy_set(name, value))
+    except Exception:
+        return False

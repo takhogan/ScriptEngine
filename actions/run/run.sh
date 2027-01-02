@@ -7,6 +7,12 @@
 # action's last step fails the job on the exit code.
 set -uo pipefail
 
+if [ -z "${SP_SCRIPT:-}" ]; then
+  echo "::error title=ScreenPlan run::give script (a script folder), or trigger and trigger-secret for a run on a ScreenPlan host"
+  echo "exit-code=2" >> "${GITHUB_OUTPUT:-/dev/null}"
+  exit 0
+fi
+
 temp="${SP_RUNNER_TEMP:-${TMPDIR:-/tmp}}"
 out="$(mktemp -d "$temp/screenplan-out-XXXXXX")"
 echo "out-dir=$out" >> "${GITHUB_OUTPUT:-/dev/null}"

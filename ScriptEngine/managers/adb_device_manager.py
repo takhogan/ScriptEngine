@@ -5,6 +5,7 @@ import threading
 from contextlib import contextmanager
 import datetime
 import queue
+import ipaddress
 import subprocess
 import socket
 import os
@@ -35,6 +36,14 @@ from ScriptEngine.common.logging.script_action_log import ScriptActionLog
 from .adb_command_stats import ADB_SLOW_COMMAND_SECONDS, AdbCommandStats
 
 
+def is_loopback(ip):
+    """Whether an adb address is this machine itself."""
+    try:
+        return ip == 'localhost' or ipaddress.ip_address(ip).is_loopback
+    except ValueError:
+        return False
+
+
 class AdbCommandTimeoutError(Exception):
     """An adb command timed out on both its attempt and its retry.
 
@@ -46,86 +55,10 @@ class AdbCommandTimeoutError(Exception):
 
 
 from ScriptEngine.common.keyboard_keys import KEYBOARD_KEYS
-KEY_TO_KEYCODE = {
-    "a": "KEYCODE_A",
-    "b": "KEYCODE_B",
-    "c": "KEYCODE_C",
-    "d": "KEYCODE_D",
-    "e": "KEYCODE_E",
-    "f": "KEYCODE_F",
-    "g": "KEYCODE_G",
-    "h": "KEYCODE_H",
-    "i": "KEYCODE_I",
-    "j": "KEYCODE_J",
-    "k": "KEYCODE_K",
-    "l": "KEYCODE_L",
-    "m": "KEYCODE_M",
-    "n": "KEYCODE_N",
-    "o": "KEYCODE_O",
-    "p": "KEYCODE_P",
-    "q": "KEYCODE_Q",
-    "r": "KEYCODE_R",
-    "s": "KEYCODE_S",
-    "t": "KEYCODE_T",
-    "u": "KEYCODE_U",
-    "v": "KEYCODE_V",
-    "w": "KEYCODE_W",
-    "x": "KEYCODE_X",
-    "y": "KEYCODE_Y",
-    "z": "KEYCODE_Z",
-    "0": "KEYCODE_0",
-    "1": "KEYCODE_1",
-    "2": "KEYCODE_2",
-    "3": "KEYCODE_3",
-    "4": "KEYCODE_4",
-    "5": "KEYCODE_5",
-    "6": "KEYCODE_6",
-    "7": "KEYCODE_7",
-    "8": "KEYCODE_8",
-    "9": "KEYCODE_9",
-    "alt": "KEYCODE_ALT_LEFT",
-    "altleft": "KEYCODE_ALT_LEFT",
-    "altright": "KEYCODE_ALT_RIGHT",
-    "backspace": "KEYCODE_DEL",
-    "capslock": "KEYCODE_CAPS_LOCK",
-    "ctrl": "KEYCODE_CTRL_LEFT",
-    "ctrlleft": "KEYCODE_CTRL_LEFT",
-    "ctrlright": "KEYCODE_CTRL_RIGHT",
-    "delete": "KEYCODE_DEL",
-    "down": "KEYCODE_DPAD_DOWN",
-    "end": "KEYCODE_MOVE_END",
-    "enter": "KEYCODE_ENTER",
-    "esc": "KEYCODE_ESCAPE",
-    "f1": "KEYCODE_F1",
-    "f2": "KEYCODE_F2",
-    "f3": "KEYCODE_F3",
-    "f4": "KEYCODE_F4",
-    "f5": "KEYCODE_F5",
-    "f6": "KEYCODE_F6",
-    "f7": "KEYCODE_F7",
-    "f8": "KEYCODE_F8",
-    "f9": "KEYCODE_F9",
-    "f10": "KEYCODE_F10",
-    "f11": "KEYCODE_F11",
-    "f12": "KEYCODE_F12",
-    "home": "KEYCODE_HOME",
-    "insert": "KEYCODE_INSERT",
-    "left": "KEYCODE_DPAD_LEFT",
-    "menu": "KEYCODE_MENU",
-    "numlock": "KEYCODE_NUM_LOCK",
-    "pageup": "KEYCODE_PAGE_UP",
-    "pagedown": "KEYCODE_PAGE_DOWN",
-    "pause": "KEYCODE_MEDIA_PAUSE",
-    "printscreen": "KEYCODE_SYSRQ",
-    "right": "KEYCODE_DPAD_RIGHT",
-    "scrolllock": "KEYCODE_SCROLL_LOCK",
-    "shift": "KEYCODE_SHIFT",
-    "shiftleft": "KEYCODE_SHIFT_LEFT",
-    "shiftright": "KEYCODE_SHIFT_RIGHT",
-    "space": "KEYCODE_SPACE",
-    "tab": "KEYCODE_TAB",
-    "up": "KEYCODE_DPAD_UP"
-}
+# What each key is sent as, and the check of a keyboard action's keys before
+# any is sent: helpers/adb_typing.py. KEY_TO_KEYCODE stays importable here.
+from ..helpers.adb_typing import KEY_TO_KEYCODE, adb_key_args, prepare_adb_typed_keys
+from ..helpers.typeable_text import UntypeableTextError
 
 from ScriptEngine.common.logging.script_logger import ScriptLogger,thread_local_storage
 script_logger = ScriptLogger()
@@ -433,7 +366,7 @@ class ADBDeviceManager(DeviceManager):
             script_logger.log(f'ADBDeviceManager: error running command {" ".join(full_args)}: {e}', level='error')
             return None
 
-    def adb_popen(self, args, timeout=15, cwd="/", retry_on_timeout=True, **kwargs):
+    def adb_popen(self, args, timeout=15, cwd="/", retry_on_timeout=True, redact=False, **kwargs):
         """
         Helper method to run ADB commands with subprocess.Popen and handle communication.
         Similar to adb_run but uses Popen for cases where you need more control over the process.
@@ -442,6 +375,9 @@ class ADBDeviceManager(DeviceManager):
             args: List of command arguments (will be prepended with self.adb_path and -s self.full_ip)
             timeout: Timeout in seconds for communicate() (default: 15)
             cwd: Working directory (default: "/")
+            redact: True when the command holds what was typed (key_press): its
+                log lines and errors then name the command only as far as
+                `shell input`, so no key reaches the run log
             **kwargs: Additional arguments to pass to subprocess.Popen
             
         Returns:
@@ -453,6 +389,9 @@ class ADBDeviceManager(DeviceManager):
 
         # Build the full command with adb_path and device selection
         full_args = [self.adb_path, '-s', self.full_ip] + args
+        # What the log lines and errors show of the command.
+        shown_args = args[:2] + ['(typed input, not logged)'] if redact else args
+        shown_command = ' '.join([self.adb_path, '-s', self.full_ip] + shown_args)
 
         # Set default Popen arguments if not provided
         popen_kwargs = {
@@ -469,7 +408,7 @@ class ADBDeviceManager(DeviceManager):
         command_label = args[0] if args else 'adb'
         started = time.perf_counter()
         try:
-            script_logger.log(f'ADBDeviceManager: running popen command: {" ".join(full_args)}', level='debug')
+            script_logger.log(f'ADBDeviceManager: running popen command: {shown_command}', level='debug')
             
             process = subprocess.Popen(full_args, **popen_kwargs)
             stdout, stderr = process.communicate(timeout=timeout)
@@ -478,7 +417,8 @@ class ADBDeviceManager(DeviceManager):
             
             if process.returncode != 0:
                 script_logger.log(f"Command failed with return code {process.returncode}", level='error')
-                script_logger.log(f"Error output: {stderr.decode('utf-8')}", level='debug')
+                if not redact:
+                    script_logger.log(f"Error output: {stderr.decode('utf-8')}", level='debug')
                 raise UnidentifiedImageError()
             else:
                 script_logger.log("Command executed successfully.", level='debug')
@@ -490,7 +430,7 @@ class ADBDeviceManager(DeviceManager):
             )
             if elapsed >= ADB_SLOW_COMMAND_SECONDS:
                 script_logger.log(
-                    f'ADB SLOW: {command_label} took {elapsed:.2f}s ({" ".join(full_args)})',
+                    f'ADB SLOW: {command_label} took {elapsed:.2f}s ({shown_command})',
                     level='info'
                 )
             
@@ -498,24 +438,25 @@ class ADBDeviceManager(DeviceManager):
             
         except subprocess.TimeoutExpired:
             AdbCommandStats.record(command_label, time.perf_counter() - started, failed=True, timed_out=True)
-            script_logger.log(f'ADBDeviceManager: command timed out after {timeout}s: {" ".join(full_args)}', level='error')
+            script_logger.log(f'ADBDeviceManager: command timed out after {timeout}s: {shown_command}', level='error')
             # Kill before reaping. Waiting on a hung process first only times out
             # again, and the kill was then never reached, leaking one adb process
             # per attempt for as long as the device stayed unresponsive.
             process.kill()
             try:
                 stdout, stderr = process.communicate(timeout=5)
-                script_logger.log(stdout.decode('utf-8', errors='ignore'), level='debug')
+                if not redact:
+                    script_logger.log(stdout.decode('utf-8', errors='ignore'), level='debug')
             except subprocess.TimeoutExpired:
                 script_logger.log(f'ADBDeviceManager: adb process {process.pid} did not exit after kill', level='error')
             if retry_on_timeout:
-                return self.adb_popen(args, timeout=timeout, cwd=cwd, retry_on_timeout=False, **kwargs)
+                return self.adb_popen(args, timeout=timeout, cwd=cwd, retry_on_timeout=False, redact=redact, **kwargs)
             raise AdbCommandTimeoutError(
-                f'ADB device {self.full_ip} unresponsive: "{" ".join(args)}" timed out twice ({timeout}s each)'
+                f'ADB device {self.full_ip} unresponsive: "{" ".join(shown_args)}" timed out twice ({timeout}s each)'
             )
         except Exception as e:
             AdbCommandStats.record(command_label, time.perf_counter() - started, failed=True)
-            script_logger.log(f'ADBDeviceManager: error running popen command {" ".join(full_args)}: {e}', level='error')
+            script_logger.log(f'ADBDeviceManager: error running popen command {shown_command}: {e}', level='error')
             raise UnidentifiedImageError()
 
     def get_device_name_to_emulator_name_mapping(self):
@@ -728,7 +669,14 @@ class ADBDeviceManager(DeviceManager):
             if og_port and og_port != 'auto':
                 script_logger.log(f'ADB CONTROLLER: checking specified port {og_port} first', level='debug')
                 found_port = self._test_adb_port(device_ip, og_port)
-            
+                # Wireless Debugging changes a phone's port, so a phone's IP is
+                # searched below. This machine's own address holds a device per
+                # port (emulators, forwarded phones): another port is another device.
+                if not found_port and is_loopback(device_ip):
+                    message = f'ADB CONTROLLER: no device on {device_ip}:{og_port}'
+                    script_logger.log(message, level='error')
+                    raise Exception(message)
+
             # If the specified port didn't work, ask adb what the device is
             # advertising over mDNS. Android 11+ devices announce their current
             # Wireless Debugging port there, so this resolves them on the first
@@ -1502,15 +1450,26 @@ class ADBDeviceManager(DeviceManager):
         host_input.require_input()
         host_input.input_module.keyDown(key)
 
+    def prepare_typed_keys(self, keys, secret_flags):
+        """A keyboard action's keys as they are to be sent, or
+        UntypeableTextError naming the position (never the key) of the first
+        one Android cannot type, before any is sent (helpers/adb_typing.py)."""
+        return prepare_adb_typed_keys(keys, secret_flags)
+
     def key_press(self, key):
+        # Never log the key, its keycode or its command, at any level: it may
+        # be a character of a secret, and run logs are kept and backed up.
+        # Each key used to be logged ('ADB CONTROLLER: sending key event
+        # KEYCODE_…', or 'key not found!' with the key), so a typed password
+        # could be read back from stdout.txt and global-stdout.txt.
+        args = adb_key_args(key)
+        if args is None:
+            # prepare_typed_keys refuses this before a keyboard action types
+            # anything; this is for a caller that did not ask it first.
+            raise UntypeableTextError('cannot type a key: Android has no key for it')
         self.ensure_device_initialized()
-        if key not in KEY_TO_KEYCODE:
-            script_logger.log('key not found!', key, level='error')
-            return
-        keycode = KEY_TO_KEYCODE[key]
-        script_logger.log('ADB CONTROLLER: sending key event', keycode)
         with self._input_activity():
-            self.adb_popen(['shell', 'input', 'keyevent', keycode])
+            self.adb_popen(args, redact=True)
 
     def hotkey(self, keys):
         script_logger.log('adb hotkey unimplemented! sending it to the host keyboard')

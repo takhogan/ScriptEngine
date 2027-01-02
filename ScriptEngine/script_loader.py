@@ -191,6 +191,36 @@ def script_to_string(script_name, action_rows):
         }, 0, set(), unpack_childLink=False)
     else:
         return "script-" + script_name
+
+
+# The newest script format (interfaceVersion.txt) this engine runs: the same
+# number as @screenplan/script-vcs CURRENT_INTERFACE_VERSION, raised with it.
+SUPPORTED_INTERFACE_VERSION = 25
+
+
+class ScriptVersionTooNewError(Exception):
+    """A script saved in a newer format than this engine runs (run-result.json
+    error code VERSION_TOO_NEW): running it would fail at the first action
+    this engine does not know."""
+
+    code = 'VERSION_TOO_NEW'
+
+    def __init__(self, script_name, interface_version, supported=SUPPORTED_INTERFACE_VERSION):
+        self.script = script_name
+        self.interface_version = interface_version
+        self.supported = supported
+        super().__init__(
+            'VERSION_TOO_NEW: {} is in script format {}, and this engine runs up to format {}: '
+            'update ScreenPlan on this host'.format(script_name, interface_version, supported))
+
+
+def check_interface_version(script_name, interface_version):
+    """Raises ScriptVersionTooNewError for a format newer than this engine runs.
+    None (no interfaceVersion.txt, or an unreadable one) passes, as before."""
+    if interface_version is not None and interface_version > SUPPORTED_INTERFACE_VERSION:
+        raise ScriptVersionTooNewError(script_name, interface_version)
+
+
 def _read_interface_version(dir_path, script_zip=None, script_path_in_zip=None):
     """interfaceVersion.txt as an int, or None when it is missing or unreadable."""
     try:
@@ -213,9 +243,15 @@ def parse_script_file(
         script_zip=None,
         script_path_in_zip=None):
     script_logger.log('SCRIPT LOAD: loading script ', script_name)
+    interface_version = _read_interface_version(dir_path, script_zip, script_path_in_zip)
+    check_interface_version(script_name, interface_version)
     with action_rows_file_obj as action_rows_file:
         action_rows = _load_json(action_rows_file)
     script_logger.log(script_to_string(script_name, action_rows), level='info')
+    # A pluginAction whose plugin is not installed or not allowed here: the
+    # script fails to load, naming the plugin, before any action runs.
+    from ScriptEngine.plugins import check_script_plugins
+    check_script_plugins(script_name, action_rows)
     for action_row in action_rows:
         for action in action_row["actions"]:
             _walk_action_assets(action, dir_path, script_zip, script_path_in_zip)
@@ -247,7 +283,6 @@ def parse_script_file(
     # Device slots: a file still at interface version 22 (a rollback, or a
     # deploy from before the bulk migration) has driver types for targets.
     # Map them the way @screenplan/script-vcs migrateV22ToV23 does.
-    interface_version = _read_interface_version(dir_path, script_zip, script_path_in_zip)
     if map_v22_script(action_rows, props, interface_version):
         script_logger.log('SCRIPT LOAD: {} is at interface version {}: mapped its targets to device slots'.format(
             script_name, interface_version), level='info')

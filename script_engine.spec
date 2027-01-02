@@ -8,7 +8,7 @@ import subprocess
 import sys
 import sysconfig
 from importlib.metadata import PackageNotFoundError
-from PyInstaller.utils.hooks import collect_submodules, copy_metadata
+from PyInstaller.utils.hooks import collect_all, collect_submodules, copy_metadata
 sys.path.append(os.path.join(os.getcwd(), 'ScriptEngine'))
 
 block_cipher = None
@@ -23,33 +23,25 @@ block_cipher = None
 # named or located differently. One derived path is correct on both, and follows a
 # Python upgrade automatically.
 site_packages = sysconfig.get_paths()["purelib"]
-torch_path = os.path.join(site_packages, "torch")
-torch_lib_path = os.path.join(torch_path, "lib")
 
-for _required in (torch_path, torch_lib_path):
-    if not os.path.isdir(_required):
-        raise SystemExit(
-            "script_engine.spec: expected to find %s.\n"
-            "Run this through runBuild.sh (macOS/Linux) or runBuild.cmd (Windows) so the "
-            "venv is active, and make sure dependencies are installed." % _required
-        )
-
-# easyocr imports torchvision, and torchvision registers its operators from a compiled
-# library at import time. When torch and torchvision are not a matching pair that
-# library does not load, and `import easyocr` fails with "operator torchvision::nms
-# does not exist". Checked in a child interpreter so torch is never loaded into the
-# build process, and before the analyses so a broken venv fails in seconds.
-_nms_check = subprocess.run(
-    [sys.executable, '-c',
-     'import torch; from torchvision.ops import nms; nms(torch.zeros((1, 4)), torch.ones(1), 0.5)'],
-    capture_output=True, text=True,
-)
-if _nms_check.returncode != 0:
+# imageToTextAction's paddleOCR reads its models from paddle_models/ (filled by
+# setup/setup_paddle_models.py), and the bundle carries that folder: a host must
+# never download a model in the middle of a run, or fail one offline. Every
+# modelSize's models have to be there.
+_paddle_setup_spec = importlib.util.spec_from_file_location(
+    'setup_paddle_models', os.path.join(os.getcwd(), 'setup', 'setup_paddle_models.py'))
+_paddle_setup = importlib.util.module_from_spec(_paddle_setup_spec)
+_paddle_setup_spec.loader.exec_module(_paddle_setup)
+paddle_models_dir = _paddle_setup.MODEL_DIR
+_missing_paddle_models = [
+    name for name in _paddle_setup.PADDLE_DETECTION_MODELS + _paddle_setup.PADDLE_RECOGNITION_MODELS
+    if not os.path.isdir(os.path.join(paddle_models_dir, 'official_models', name))
+]
+if _missing_paddle_models:
     raise SystemExit(
-        "script_engine.spec: torchvision's compiled ops do not work in the build venv, so "
-        "every easyOCR action would fail to import easyocr. torch and torchvision are "
-        "probably not a matching pair; install both from the same index URL.\n%s"
-        % _nms_check.stderr.strip().splitlines()[-1]
+        "script_engine.spec: PaddleOCR models missing from %s: %s.\n"
+        "Fetch them with the venv's python: python setup/setup_paddle_models.py"
+        % (paddle_models_dir, ', '.join(_missing_paddle_models))
     )
 
 # The build bundles whatever pikvm_lib the venv holds, and nothing reinstalls
@@ -67,6 +59,18 @@ if _pikvm_lib_problem:
         print('script_engine.spec: building anyway (SCREENPLAN_BUILD_ANY_PIKVM_LIB=1): ' + _pikvm_lib_problem)
     else:
         raise SystemExit('script_engine.spec: ' + _pikvm_lib_problem)
+
+# OpenCV the same way, on Windows: there another version can't use the log video's
+# encoder. A Mac build only says so: it encodes with the system's own.
+# SCREENPLAN_BUILD_ANY_OPENCV=1 builds with another, for a local test build only.
+import cv2 as _cv2
+_opencv_problem = _pins.opencv_problem(
+    os.path.join(os.getcwd(), 'setup', 'venv_requirements.txt'), _cv2.__version__)
+if _opencv_problem:
+    if sys.platform != 'win32' or os.environ.get('SCREENPLAN_BUILD_ANY_OPENCV') == '1':
+        print('script_engine.spec: building anyway: ' + _opencv_problem)
+    else:
+        raise SystemExit('script_engine.spec: ' + _opencv_problem)
 
 def package_metadata(*packages):
     """dist-info for packages that read their own version at import time.
@@ -110,20 +114,42 @@ def compiled_extensions(package):
             + glob.glob(os.path.join(package_dir, '**', '*.so'), recursive=True))
 
 
-def extension_module_name(path):
-    """site-packages/torchvision/_C_stable.pyd -> torchvision._C_stable, minus any ABI tag."""
-    folder, filename = os.path.split(os.path.relpath(path, site_packages))
-    return '.'.join(folder.split(os.sep) + [filename.split('.')[0]])
+# PaddleOCR: paddle (the runtime, with its compiled libpaddle and shared libraries),
+# paddlex (the pipelines, which import their parts by name and read their yaml
+# configs at run time) and paddleocr. collect_all takes modules, data files and
+# libraries of each. paddlex also checks its dependencies' versions through
+# importlib.metadata, and paddleocr reads its own, so their dist-info goes too.
+paddle_datas, paddle_binaries, paddle_hiddenimports = [], [], []
+for _package in ('paddle', 'paddlex', 'paddleocr'):
+    _datas, _binaries, _hiddenimports = collect_all(_package)
+    paddle_datas += _datas
+    paddle_binaries += _binaries
+    paddle_hiddenimports += _hiddenimports
 
 
-# torchvision loads its compiled ops with torch.ops.load_library on a path it works out
-# itself, so PyInstaller never sees the import. pyinstaller-hooks-contrib asks for
-# torchvision._C, but torchvision 0.29 renamed it _C_stable (and image to image_stable),
-# so the hook matched nothing and the bundle shipped with no ops library: every easyOCR
-# action then failed in `import easyocr` with "operator torchvision::nms does not
-# exist". Naming the extensions the installed torchvision has, rather than a fixed
-# list, survives the next rename.
-torchvision_hiddenimports = [extension_module_name(path) for path in compiled_extensions('torchvision')]
+def paddlex_extra_requirements(extra):
+    """The distributions paddlex lists for one of its extras.
+
+    Before it builds the OCR pipeline, paddlex checks that every package of its
+    `ocr-core` extra (opencv-contrib-python, pyclipper, pypdfium2, python-bidi,
+    imagesize...) is installed, through importlib.metadata, and fails with
+    "`OCR` requires additional dependencies" when one has no dist-info. A
+    frozen build has their modules but not their dist-info, so every paddleOCR
+    action failed in the bundle while the venv's tests passed.
+    """
+    from importlib import metadata
+    import re
+    marker = re.compile(r'extra\s*==\s*["\']%s["\']' % re.escape(extra))
+    return sorted({
+        re.split(r'[\s;<>=!~\[(]', requirement, maxsplit=1)[0]
+        for requirement in (metadata.requires('paddlex') or []) if marker.search(requirement)
+    })
+
+
+paddlex_ocr_requirements = paddlex_extra_requirements('ocr-core')
+if not paddlex_ocr_requirements:
+    raise SystemExit("script_engine.spec: could not read paddlex's ocr-core requirements from its metadata")
+paddle_metadata = package_metadata('paddleocr', 'paddlex', 'paddlepaddle', *paddlex_ocr_requirements)
 
 # Inlined into every *.overlay.html log file; log_overlay.py reads it from
 # its own folder, so it ships next to that module.
@@ -132,16 +158,37 @@ overlay_renderer_data = (
     'ScriptEngine/common/logging',
 )
 
-# EasyOCR's models, downloaded to ~/.EasyOCR the first time EasyOCR runs. A
-# build host where it never ran (a CI runner) has no folder: build without them
-# and say so, rather than fail.
-easyocr_model_folder = os.path.join(os.path.expanduser("~"), ".EasyOCR")
-if os.path.isdir(easyocr_model_folder):
-    easyocr_model_datas = [(easyocr_model_folder, ".EasyOCR")]
-else:
-    easyocr_model_datas = []
-    print("script_engine.spec: WARNING: no EasyOCR models at " + easyocr_model_folder
-          + "; the bundle is built without them")
+# Plugin actions (ScriptEngine/plugins.py, docs/plugins.md): every package in
+# the build venv with an entry point in the group screenplan.actions is
+# bundled, with its dist-info, because the frozen engine finds plugins through
+# their entry points (importlib.metadata reads the copied metadata) and
+# imports each one by name, which static analysis does not follow. Its own
+# dependencies are found from its modules as usual. A plugin installed after
+# the build is found in {data root}/plugins or SCREENPLAN_PLUGIN_PATH instead
+# (pip install --target, for this bundle's Python version), and none runs
+# unless the controller's allowedPlugins names it. SCREENPLAN_BUILD_PLUGINS=0
+# bundles none.
+def bundled_plugins():
+    from importlib import metadata
+    datas, hiddenimports, names = [], [], []
+    if os.environ.get('SCREENPLAN_BUILD_PLUGINS') == '0':
+        return datas, hiddenimports, names
+    for dist in metadata.distributions():
+        entry_points = [ep for ep in dist.entry_points if ep.group == 'screenplan.actions']
+        if not entry_points:
+            continue
+        distribution = dist.metadata['Name']
+        datas += copy_metadata(distribution)
+        for entry_point in entry_points:
+            names.append('{} ({})'.format(entry_point.name, distribution))
+            hiddenimports += collect_submodules(entry_point.value.split(':')[0].split('.')[0])
+    return datas, sorted(set(hiddenimports)), names
+
+
+plugin_datas, plugin_hiddenimports, plugin_names = bundled_plugins()
+print('script_engine.spec: bundling plugin actions: ' + (', '.join(plugin_names) or 'none'))
+# The engine's side of plugins, imported inside functions and by name.
+plugin_engine_hiddenimports = ['ScriptEngine.plugins', 'screenplan.plugins', 'jsonschema']
 
 # Analyses for all executables
 device_secrets_manager_a = Analysis(
@@ -165,9 +212,6 @@ log_preview_a = Analysis(
     pathex=[],
     binaries=[],
     datas=[
-        *easyocr_model_datas,
-        (torch_lib_path, "torch/lib"),
-        (torch_path, "torch"),
     ],
     hiddenimports=[
         'PIL', 'numpy', 'ScriptEngine.script_log_tree_generator'
@@ -195,11 +239,12 @@ device_controller_a = Analysis(
 script_manager_a = Analysis(
     ['ScriptEngine/script_manager.py'],
     pathex=[],
-    binaries=[],
-    datas=[overlay_renderer_data] + ios_metadata,
+    binaries=paddle_binaries,
+    datas=[overlay_renderer_data, (paddle_models_dir, 'paddle_models')]
+          + ios_metadata + paddle_datas + paddle_metadata + plugin_datas,
     hiddenimports=[
-        'torch', 'torchvision', 'easyocr', 'PIL', 'skimage', 'numpy', 'scipy', 'ScriptEngine'
-    ] + tesserocr_hiddenimports + torchvision_hiddenimports,
+        'PIL', 'skimage', 'numpy', 'scipy', 'ScriptEngine'
+    ] + tesserocr_hiddenimports + paddle_hiddenimports + plugin_engine_hiddenimports + plugin_hiddenimports,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
@@ -207,31 +252,27 @@ script_manager_a = Analysis(
 )
 
 # Fail the build rather than ship an engine whose OCR cannot import. Every compiled
-# module in the installed tesserocr and torchvision packages has to be among
-# script_manager's binaries; the venv's own tests import them from site-packages and
-# never see this gap.
+# module in the installed tesserocr package has to be among script_manager's
+# binaries; the venv's own tests import them from site-packages and never see
+# this gap.
 _bundled = {os.path.normcase(os.path.normpath(dest)) for dest, _src, _kind in script_manager_a.binaries}
-for _package, _consequence in (
-    ('tesserocr', 'imageToTextAction would fail to import tesserocr'),
-    ('torchvision', 'every easyOCR action would fail to import easyocr'),
-):
-    _missing = [
-        path for path in compiled_extensions(_package)
-        if os.path.normcase(os.path.relpath(path, site_packages)) not in _bundled
-    ]
-    if _missing:
-        raise SystemExit(
-            "script_engine.spec: these %s extension modules would be left out of the "
-            "bundle, so %s:\n  %s" % (_package, _consequence, "\n  ".join(_missing))
-        )
-
-# The check above passes on a torchvision with no extensions at all, so also require
-# its ops library (_C, or _C_stable from 0.29 on) by name.
-_torchvision_ops = os.path.normcase(os.path.join('torchvision', '_C'))
-if not any(dest.startswith(_torchvision_ops) for dest in _bundled):
+_missing = [
+    path for path in compiled_extensions('tesserocr')
+    if os.path.normcase(os.path.relpath(path, site_packages)) not in _bundled
+]
+if _missing:
     raise SystemExit(
-        "script_engine.spec: no torchvision\\_C extension (.pyd/.so) is among "
-        "script_manager's binaries, so every easyOCR action would fail to import easyocr."
+        "script_engine.spec: these tesserocr extension modules would be left out of the "
+        "bundle, so imageToTextAction would fail to import tesserocr:\n  %s" % "\n  ".join(_missing)
+    )
+
+# paddle loads everything through its compiled core, paddle/base/libpaddle
+# (.so, or .pyd on Windows): without it every paddleOCR action fails on import.
+_libpaddle = os.path.normcase(os.path.join('paddle', 'base', 'libpaddle'))
+if not any(dest.startswith(_libpaddle) for dest in _bundled):
+    raise SystemExit(
+        "script_engine.spec: paddle's compiled core (paddle/base/libpaddle) is not among "
+        "script_manager's binaries, so every paddleOCR action would fail to import paddle."
     )
 
 # The UI mapper (ScreenPlanUIMapper, its own repository) runs inside agent_tools
@@ -262,20 +303,21 @@ else:
 # without running a script (ScriptEngine/agent_tools.py: score_detects, and
 # the run check's ui-graph-* jobs). Its own executable so script_manager
 # stays the one that runs scripts. It loads scripts and runs detection, so it
-# needs the vision stack that detection uses, but not OCR's torch/easyocr,
+# needs the vision stack that detection uses, but not OCR's paddle,
 # which MERGE shares anyway.
 agent_tools_a = Analysis(
     ['ScriptEngine/agent_tools.py'],
     pathex=mapper_pathex,
     binaries=[],
-    datas=[overlay_renderer_data],
+    datas=[overlay_renderer_data] + plugin_datas,
     hiddenimports=[
         'PIL', 'numpy', 'ScriptEngine',
         # Each tool's module is imported by name at run time (agent_tools.TOOLS),
         # which static analysis does not follow.
         'ScriptEngine.detect_scorer',
         'ScriptEngine.ui_graph_tools',
-    ] + mapper_hiddenimports,
+        # list-plugins imports the allowed plugins to read their schemas.
+    ] + plugin_engine_hiddenimports + plugin_hiddenimports + mapper_hiddenimports,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
@@ -319,7 +361,7 @@ ios_tunnel_server_a = Analysis(
         # None of the engine's vision stack is reachable from the tunnel server,
         # and a root daemon has no business loading it. Excluded explicitly so a
         # stray import does not quietly drag it in.
-        'torch', 'torchvision', 'easyocr', 'skimage', 'scipy', 'cv2', 'pyautogui',
+        'paddle', 'paddlex', 'paddleocr', 'skimage', 'scipy', 'cv2', 'pyautogui',
     ],
 )
 

@@ -18,6 +18,7 @@ from ScriptEngine.common.enums import ScriptExecutionState, ScriptExecutionStatu
 from ScriptEngine.common.run_outputs import outputs_json_path_beside, write_outputs_json
 from ScriptEngine.common.device_slots import SlotInfo
 from ScriptEngine.common.run_stops import RunStopRequired
+from ScriptEngine.common import secret_errors
 from ScriptEngine.common.script_engine_utils import generate_context_switch_action,get_running_scripts, is_parallelizeable, datetime_to_local_str, state_eval, expression_text
 from .script_loader import parse_zip
 from .system_script_handler import SystemScriptHandler
@@ -360,6 +361,8 @@ class ScriptExecutor:
         else:
             try:
                 handle_action_result = self.script_action_executor.execute_action(action, self.state, self.context, self.run_queue, lazy_eval=lazy_eval)
+                # A getSecret that could not read its secret noted why; this executor knows the script.
+                secret_errors.fill_script(self.props['script_name'])
             except RunStopRequired as stop:
                 # The action does not know which script holds it; this executor does.
                 if stop.script is None:

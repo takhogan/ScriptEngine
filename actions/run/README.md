@@ -17,8 +17,10 @@ network) and reports the run:
    summary;
 4. fails the job when the run did not pass (exit code not 0).
 
-Running a hosted runner against a device elsewhere (a trigger to a
-ScreenPlan host) is a later phase; this action runs only where the device is.
+On a **hosted runner** (or any runner without the device), give `trigger`
+instead of `script`: the action fires a ScreenPlan job trigger, whose host
+runs its script on its devices, waits for the run and uploads its
+`run-result.json`. See [On a hosted runner](#on-a-hosted-runner-a-job-trigger).
 
 Running a script runs its Python: its expressions and `shellScript` actions
 run on the runner with the runner's access. Run only scripts you trust, and
@@ -59,11 +61,63 @@ packages' Phase 0 branch is merged, installing from the repository needs
           wheel: wheels/screenplan-*.whl       # its folder also holds the contracts wheels
 ```
 
+## On a hosted runner: a job trigger
+
+A job trigger runs one published script (or toolkit tool) on one ScreenPlan
+host, with one device mapping. Make it in the studio (Manage → Triggers);
+its secret is shown once there. Keep the secret as a GitHub secret.
+
+```yaml
+name: nightly report
+on:
+  schedule: [{ cron: '17 3 * * *' }]
+  workflow_dispatch:
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: takhogan/ScriptEngine/actions/run@master
+        with:
+          trigger: ${{ vars.SCREENPLAN_TRIGGER }}           # trg_...
+          trigger-secret: ${{ secrets.SCREENPLAN_TRIGGER_SECRET }}
+          inputs-json: '{"month": "2026-12"}'             # only the inputs the trigger allows
+          timeout: '1800'
+```
+
+1. It POSTs to `{trigger-url}/api/triggers/{trigger}` with
+   `client: "GitHub Action"`, so the run shows in the studio as "started by:
+   GitHub Action". The trigger answers a run id (the `run-id` output).
+2. It polls the run every 5 seconds until it ends, at most `timeout` seconds
+   plus two minutes.
+3. It writes `run-result.json`, uploads it as the artifact, fills the
+   `status`, `exit-code`, `run-result` and `outputs` outputs and the job
+   summary, and fails the job when the run did not pass. The run folder
+   (logs, screenshots) stays on the host, where the studio shows it.
+
+`trigger-url` is ScreenPlan's own door by default, and works from anywhere.
+A self-hosted runner on the host's network can use the host's local door
+instead: through a reverse proxy in front of it, with the proxy's CA in
+`trigger-ca` (the controller's docs/triggers-and-webhooks.md has a sample
+nginx config); or `https://127.0.0.1:3849` on the host itself. The local door
+works without the internet. `inputs` and `inputs-json` are JSON values, sent
+as they are: the run gets each as that value, and the host never evaluates
+it. Nothing is installed: this path needs only the runner's `python3`.
+
+A trigger refuses a run when it was revoked, when its host has not checked its
+triggers with ScreenPlan for a day, at its runs-per-hour or runs-at-once
+limit, or when the account's Agent Permissions set its row to never. The step
+then fails with the reason, and exit code 2.
+
 ## Inputs
 
 | Input | Default | |
 |---|---|---|
-| `script` | (required) | The script folder, relative to the workspace. Its sibling folders are searched first for `scriptReference`s. |
+| `script` | | The script folder, relative to the workspace. Its sibling folders are searched first for `scriptReference`s. Required unless `trigger` is given. |
+| `trigger` | | A job trigger's id: fire it instead of running `script` here (above). |
+| `trigger-secret` | | The trigger's secret, from a GitHub secret. |
+| `trigger-url` | `https://screenplan.io` | The door to fire it through: ScreenPlan, or a host's local door or a proxy in front of it. |
+| `trigger-ca` | | A CA certificate file for `trigger-url`, for a private CA. |
 | `devices` | | `SLOT=URI` bindings, one per line or space-separated: `phone0=adb:SERIAL`, `desktop0=pikvm:NAME`, `phone0=sim:PACK`. |
 | `inputs` / `inputs-json` | | A JSON file, or inline JSON, of `{input name: value}` (literals, never evaluated). |
 | `timeout` | `1800` | Seconds. |
@@ -80,7 +134,7 @@ packages' Phase 0 branch is merged, installing from the repository needs
 | `fail-on-failure` | `true` | `false` reports and goes on; read the `status` output. |
 
 Outputs: `status`, `exit-code`, `run-result` (path), `run-folder`, `outputs`
-(the script's outputs as a JSON object).
+(the script's outputs as a JSON object), and with `trigger`, `run-id`.
 
 ## Devices on the runner
 
