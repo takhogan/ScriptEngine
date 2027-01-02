@@ -1,0 +1,3 @@
+# What the tests need on top of venv_requirements.txt, which the release build
+# uses too: install this into a development venv, never a build venv.
+pytest>=7

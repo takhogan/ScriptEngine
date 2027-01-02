@@ -619,6 +619,20 @@ key is sent, with the character and its position in the action's log.
    ./runBuild.sh # ./runBuild.cmd on windows
    ```
 
+### Run the tests
+
+In a development venv, never the one a release is built from:
+
+```bash
+venv/bin/python -m pip install -r setup/test_requirements.txt
+venv/bin/python -m pytest
+```
+
+On Windows it is `venv\Scripts\python`. Tests whose optional package is not
+installed are skipped. Don't install `.[test]` over a venv made from
+`setup/venv_requirements.txt`: it adds a second OpenCV
+(`opencv-python-headless`) beside the pinned one.
+
 ### Project Structure
 
 ```
